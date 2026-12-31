@@ -1,0 +1,13 @@
+/target
+*.swp
+*.swo
+.DS_Store
+*.wav
+*.ogg
+*.mp3
+*.tzf
+*.onnx
+*.bin
+*.tpar
+.env
+.env.*
