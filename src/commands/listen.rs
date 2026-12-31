@@ -1,4 +1,5 @@
-use super::{ACCESSIBILITY_SETTINGS, INPUT_MONITORING_SETTINGS, usable_audio};
+use super::permissions::ANSWER_TIMEOUT;
+use super::usable_audio;
 use crate::audio::capture::RawClip;
 use crate::audio::cue::{self, Cue};
 use crate::audio::duck::{self, Recovery};
@@ -6,12 +7,16 @@ use crate::cli::ListenArgs;
 use crate::config::{
     AudioConfig, Config, EngineKind, HotkeyConfig, HotkeyKey, HotkeyMode, OutputConfig, OutputMode,
 };
+use crate::history::{HistorySource, Recorder};
 use crate::hotkey::{Action, External, Input, Machine};
 use crate::ipc::{self, DaemonState, Reply};
 use crate::paths;
 use crate::pipeline::{self, Pipeline};
-use crate::platform::macos::{hotkey, paste, permissions};
+use crate::platform::macos::permissions::{self, Permission};
+use crate::platform::macos::{app_name, hotkey, paste};
+use crate::prompts::{Build, Holder, ReportFile};
 use crate::recorder::Recording;
+use crate::service;
 use anyhow::{Context, Result, bail};
 use std::fs::File;
 use std::sync::Arc;
@@ -117,7 +122,7 @@ pub fn run(args: ListenArgs) -> Result<()> {
     if duck::recover_stale() == Recovery::Restored {
         eprintln!("restored the output volume after an unclean exit");
     }
-    check_permissions(&config)?;
+    check_permissions(&config, args.prompt_permissions)?;
     let pipeline = Pipeline::new(&config)?;
 
     let (events, inbox) = mpsc::channel();
@@ -138,10 +143,11 @@ pub fn run(args: ListenArgs) -> Result<()> {
     let pending = Arc::new(AtomicUsize::new(0));
     let unfinished = pending.clone();
     let output = config.output.clone();
+    let history = Recorder::new(&config, HistorySource::Listen);
     let cues = config.audio.cue_sounds;
     let worker = std::thread::Builder::new()
         .name("transcribe".into())
-        .spawn(move || work(pipeline, queue, &unfinished, &output, cues))?;
+        .spawn(move || work(pipeline, &history, queue, &unfinished, &output, cues))?;
 
     // Declared after the lock, so the socket is gone before another instance can take over.
     let _socket = ipc::serve(&ipc::socket_path(), move |command| ask(&events, command))
@@ -202,13 +208,14 @@ fn ask(events: &mpsc::Sender<Event>, command: ipc::Command) -> Reply {
 
 fn work(
     mut pipeline: Pipeline,
+    history: &Recorder,
     queue: mpsc::Receiver<Job>,
     unfinished: &AtomicUsize,
     output: &OutputConfig,
     cues: bool,
 ) {
     for job in queue {
-        if let Err(e) = handle(&mut pipeline, job, output) {
+        if let Err(e) = handle(&mut pipeline, history, job, output) {
             tracing::error!("dictation failed: {e:#}");
             if cues {
                 cue::play(Cue::Cancel);
@@ -218,25 +225,38 @@ fn work(
     }
 }
 
-fn handle(pipeline: &mut Pipeline, job: Job, output: &OutputConfig) -> Result<()> {
+fn handle(
+    pipeline: &mut Pipeline,
+    history: &Recorder,
+    job: Job,
+    output: &OutputConfig,
+) -> Result<()> {
     let Some(audio) = usable_audio(job.clip)? else {
         eprintln!("too short, ignored");
         return Ok(());
     };
-    let start = Instant::now();
-    let text = pipeline.run(&audio)?.text;
-    tracing::debug!("transcribed in {:.2?}", start.elapsed());
-    if text.is_empty() {
+    let outcome = pipeline.run(&audio)?;
+    tracing::debug!("transcribed in {:.2?}", outcome.elapsed);
+    if outcome.text.is_empty() {
         eprintln!("no speech recognized");
         return Ok(());
     }
+    // Looked up first, as the app may quit. Recorded last, to not delay the text, and also if
+    // pasting failed.
+    let app = job.target.and_then(|pid| app_name(pid as u32));
+    let delivered = deliver(&outcome.text, job.target, output);
+    history.record(&outcome, audio.len(), app);
+    delivered
+}
+
+fn deliver(text: &str, target: Option<i64>, output: &OutputConfig) -> Result<()> {
     match output.mode {
         OutputMode::Stdout => println!("{text}"),
         OutputMode::Clipboard => {
-            paste::copy(&text)?;
+            paste::copy(text)?;
             eprintln!("copied to the clipboard");
         }
-        OutputMode::Paste => match paste::insert(&text, job.target, output)? {
+        OutputMode::Paste => match paste::insert(text, target, output)? {
             paste::Outcome::Pasted => eprintln!("pasted"),
             paste::Outcome::LeftOnClipboard(reason) => {
                 tracing::warn!("not pasted: {reason}. The text is on the clipboard");
@@ -256,19 +276,42 @@ fn lock_single_instance() -> Result<File> {
     Ok(file)
 }
 
-fn check_permissions(config: &Config) -> Result<()> {
-    if !permissions::input_monitoring_granted() && !permissions::request_input_monitoring() {
-        bail!(
-            "the hotkey needs Input Monitoring: allow your terminal (or rwasr itself, for the background service) in {INPUT_MONITORING_SETTINGS}, then restart it"
-        );
-    }
-    if config.output.mode == OutputMode::Paste
-        && !permissions::accessibility_granted()
-        && !permissions::request_accessibility()
+fn check_permissions(config: &Config, ask_for_all: bool) -> Result<()> {
+    let in_service = service::is_this_process();
+    let (holder, setup) = if in_service {
+        (Holder::Service, "rwasr permissions --for-service")
+    } else {
+        (Holder::Terminal, "rwasr permissions")
+    };
+    let missing = permissions::missing(config);
+    let ask = std::env::current_exe()
+        .map_err(Into::into)
+        .and_then(|bin| ReportFile::of(holder).update(Build::of(&bin)?, missing.clone()))
+        .unwrap_or_else(|e| {
+            tracing::warn!("not asking for permissions: {e:#}");
+            false
+        });
+
+    let hotkey_blocked = missing.contains(&Permission::InputMonitoring)
+        // A user starts a foreground run, so it cannot loop, and each terminal app has to be
+        // registered. macOS itself shows this dialog only once per app.
+        && !((ask || !in_service) && permissions::request_input_monitoring_prompt());
+    if missing.contains(&Permission::Accessibility)
+        && !(ask && permissions::request_accessibility_prompt())
     {
         tracing::warn!(
-            "pasting needs Accessibility: allow your terminal (or rwasr itself, for the background service) in {ACCESSIBILITY_SETTINGS}. Until then text goes to the clipboard"
+            "pasting needs Accessibility; run `{setup}`. Until then text goes to the clipboard"
         );
+    }
+    let microphone =
+        (ask && (in_service || ask_for_all) && missing.contains(&Permission::Microphone))
+            .then(permissions::request_microphone_prompt);
+    if hotkey_blocked {
+        // The dialog would vanish with this process.
+        if let Some(answer) = microphone {
+            let _ = answer.recv_timeout(ANSWER_TIMEOUT);
+        }
+        bail!("the hotkey needs Input Monitoring; run `{setup}`");
     }
     Ok(())
 }

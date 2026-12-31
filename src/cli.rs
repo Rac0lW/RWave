@@ -1,4 +1,6 @@
+use crate::codesign;
 use crate::config::EngineKind;
+use crate::history::Date;
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
@@ -40,6 +42,18 @@ pub enum Command {
     /// Run `listen` in the background as a macOS LaunchAgent
     #[command(subcommand)]
     Service(ServiceCommand),
+    /// List, search and export past dictations
+    #[command(args_conflicts_with_subcommands = true)]
+    History {
+        #[command(flatten)]
+        list: HistoryListArgs,
+        #[command(subcommand)]
+        command: Option<HistoryCommand>,
+    },
+    /// Ask for missing macOS permissions and open their System Settings panes
+    Permissions(PermissionsArgs),
+    /// Sign rwasr with a local certificate, so that its permissions survive rebuilds
+    Sign(SignArgs),
     /// Check permissions, devices, models and API access
     Doctor {
         /// Also contact the configured cloud ASR and polish endpoints
@@ -126,6 +140,12 @@ pub enum ServiceCommand {
         /// Only write the LaunchAgent; it starts at the next login
         #[arg(long)]
         no_start: bool,
+        /// Sign the executable first, creating the local certificate if needed
+        #[arg(long)]
+        sign: bool,
+        /// Leave the executable's signature alone
+        #[arg(long, conflicts_with = "sign")]
+        no_sign: bool,
     },
     /// Stop the service and remove its LaunchAgent
     Uninstall,
@@ -187,6 +207,122 @@ pub struct RecordArgs {
 pub struct ListenArgs {
     #[command(flatten)]
     pub asr: AsrOverrides,
+    /// Ask for all missing macOS permissions, once per build. The background service always does
+    #[arg(long)]
+    pub prompt_permissions: bool,
+}
+
+#[derive(Subcommand)]
+pub enum HistoryCommand {
+    /// List entries, the latest last (the default)
+    List(HistoryListArgs),
+    /// Show one entry with its details
+    Show {
+        /// The latest entry if omitted
+        id: Option<u64>,
+    },
+    /// Copy the text of an entry to the clipboard
+    Copy {
+        /// The latest entry if omitted
+        id: Option<u64>,
+        /// Copy the transcript from before polish
+        #[arg(long)]
+        raw: bool,
+    },
+    /// Write entries to a file or stdout
+    Export {
+        /// Guessed from the output file name if omitted, else json
+        #[arg(long, value_enum)]
+        format: Option<ExportFormat>,
+        /// Output file; stdout if omitted
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        #[command(flatten)]
+        filter: HistoryFilter,
+        /// Only the latest N matches
+        #[arg(short = 'n', long)]
+        limit: Option<usize>,
+        /// txt: the transcript from before polish; md: add it. Other formats always have both
+        #[arg(long)]
+        raw: bool,
+    },
+    /// Delete entries
+    Clear {
+        /// Only entries from before this day (YYYY-MM-DD)
+        #[arg(long)]
+        before: Option<Date>,
+        /// Do not ask for confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Print the history file path
+    Path,
+}
+
+#[derive(Args)]
+pub struct HistoryFilter {
+    /// Only entries that contain this text, in any case
+    #[arg(long)]
+    pub search: Option<String>,
+    /// Only entries from this engine
+    #[arg(long, value_enum)]
+    pub engine: Option<EngineKind>,
+    /// Only entries from this day on (YYYY-MM-DD)
+    #[arg(long)]
+    pub since: Option<Date>,
+}
+
+#[derive(Args)]
+pub struct HistoryListArgs {
+    /// Only the latest N matches; 0 for all
+    #[arg(short = 'n', long, default_value_t = 20)]
+    pub limit: usize,
+    #[command(flatten)]
+    pub filter: HistoryFilter,
+    /// Show the transcript from before polish
+    #[arg(long)]
+    pub raw: bool,
+    /// Print JSON with all details
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum ExportFormat {
+    Json,
+    Jsonl,
+    Csv,
+    Md,
+    Txt,
+}
+
+#[derive(Args)]
+pub struct PermissionsArgs {
+    /// Open the System Settings panes even for permissions that are already allowed
+    #[arg(long)]
+    pub open: bool,
+    /// Set up the background service instead of this terminal. Restarts it if it is installed
+    #[arg(long)]
+    pub for_service: bool,
+    /// Executable of the service, shown in Finder. Implies --for-service, without a restart
+    #[arg(long)]
+    pub bin: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub struct SignArgs {
+    /// Executable to sign instead of this one
+    #[arg(long)]
+    pub bin: Option<PathBuf>,
+    /// Create the certificate without asking if it is missing
+    #[arg(long, conflicts_with = "status")]
+    pub create_cert: bool,
+    /// Only show the current signature
+    #[arg(long)]
+    pub status: bool,
+    /// Name of the certificate
+    #[arg(long, default_value = codesign::IDENTITY)]
+    pub identity: String,
 }
 
 #[cfg(test)]
@@ -197,6 +333,16 @@ mod tests {
     #[test]
     fn cli_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn history_lists_by_default() {
+        let parse = |args: &[&str]| Cli::try_parse_from([&["rwasr", "history"], args].concat());
+        for args in [&[][..], &["-n", "5", "--search", "x"], &["list", "--json"]] {
+            assert!(parse(args).is_ok(), "{args:?}");
+        }
+        assert!(parse(&["export", "--since", "2026-02-30"]).is_err());
+        assert!(parse(&["-n", "5", "path"]).is_err());
     }
 
     #[test]

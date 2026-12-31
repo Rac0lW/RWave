@@ -177,6 +177,11 @@ pub struct Service {
     plist: PathBuf,
 }
 
+/// Whether launchd started this process as the service.
+pub fn is_this_process() -> bool {
+    std::env::var_os("XPC_SERVICE_NAME").is_some_and(|name| name == LABEL)
+}
+
 impl Service {
     pub fn current() -> Self {
         // SAFETY: takes no arguments and cannot fail.

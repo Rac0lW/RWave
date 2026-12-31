@@ -3,6 +3,7 @@ use crate::cli::AsrOverrides;
 use crate::config::{Config, EngineKind};
 use crate::polish::Polisher;
 use anyhow::Result;
+use std::time::{Duration, Instant};
 
 /// Speech to final text: the configured engine plus optional polish.
 pub struct Pipeline {
@@ -13,6 +14,9 @@ pub struct Pipeline {
 pub struct Outcome {
     pub text: String,
     pub raw: Transcript,
+    /// Whether `text` comes from the LLM.
+    pub polished: bool,
+    pub elapsed: Duration,
 }
 
 impl Pipeline {
@@ -24,12 +28,18 @@ impl Pipeline {
     }
 
     pub fn run(&mut self, audio: &[f32]) -> Result<Outcome> {
+        let start = Instant::now();
         let raw = self.engine.transcribe(audio)?;
-        let text = match &self.polisher {
-            Some(polisher) => polisher.polish_or_raw(&raw.text),
-            None => raw.text.clone(),
-        };
-        Ok(Outcome { text, raw })
+        let polished = self
+            .polisher
+            .as_ref()
+            .and_then(|polisher| polisher.polish_or_warn(&raw.text));
+        Ok(Outcome {
+            polished: polished.is_some(),
+            text: polished.unwrap_or_else(|| raw.text.clone()),
+            raw,
+            elapsed: start.elapsed(),
+        })
     }
 }
 

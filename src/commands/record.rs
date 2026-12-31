@@ -2,6 +2,7 @@ use super::usable_audio;
 use crate::audio::duck;
 use crate::cli::RecordArgs;
 use crate::config::Config;
+use crate::history::{HistorySource, Recorder};
 use crate::hotkey::{Action, Input, Machine};
 use crate::pipeline::{self, Pipeline};
 use crate::platform::macos::{hotkey, paste, permissions};
@@ -80,14 +81,16 @@ pub fn run(args: RecordArgs) -> Result<ExitCode> {
         return Ok(ExitCode::FAILURE);
     };
     eprintln!("transcribing…");
-    let text = pipeline.run(&audio)?.text;
+    let outcome = pipeline.run(&audio)?;
+    let text = &outcome.text;
     if text.is_empty() {
         eprintln!("no speech recognized");
         return Ok(ExitCode::FAILURE);
     }
     println!("{text}");
+    Recorder::new(&config, HistorySource::Record).record(&outcome, audio.len(), None);
     if args.copy {
-        paste::copy(&text)?;
+        paste::copy(text)?;
         eprintln!("copied to the clipboard");
     }
     Ok(ExitCode::SUCCESS)

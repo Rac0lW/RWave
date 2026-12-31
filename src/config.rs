@@ -1,4 +1,4 @@
-use crate::paths;
+use crate::{catalog, paths};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::num::NonZeroU16;
@@ -76,6 +76,7 @@ pub struct Config {
     pub hotkey: HotkeyConfig,
     pub audio: AudioConfig,
     pub output: OutputConfig,
+    pub history: HistoryConfig,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -86,6 +87,18 @@ pub struct AsrConfig {
     pub sensevoice: SenseVoiceConfig,
     pub qwen3_asr: Qwen3AsrConfig,
     pub cloud: CloudConfig,
+}
+
+impl AsrConfig {
+    /// Id of the model that the selected engine uses.
+    pub fn model_name(&self) -> &str {
+        match self.engine {
+            EngineKind::TinyAsr => &self.tinyasr.model,
+            EngineKind::SenseVoice => catalog::SENSEVOICE.id,
+            EngineKind::Qwen3Asr => catalog::QWEN3_ASR.id,
+            EngineKind::Cloud => &self.cloud.model,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -316,6 +329,23 @@ impl Default for OutputConfig {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HistoryConfig {
+    pub enabled: bool,
+    /// The oldest entries beyond this number are dropped. 0 keeps everything.
+    pub max_entries: usize,
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_entries: 10_000,
+        }
+    }
+}
+
 impl Config {
     pub fn load() -> Result<Self> {
         Ok(ConfigFile::open(&paths::config_file())?.config)
@@ -494,6 +524,26 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn history_section_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut f = ConfigFile::open(&path).unwrap();
+        assert_eq!(f.config.get("history.enabled").unwrap(), Some(true.into()));
+        let max = f.config.get("history.max_entries").unwrap();
+        assert_eq!(max, Some(10_000.into()));
+        f.set("history.enabled", "false").unwrap();
+        f.set("history.max_entries", "0").unwrap();
+        assert!(f.set("history.max_entries", "-1").is_err());
+        f.save(&path).unwrap();
+        let saved = ConfigFile::open(&path).unwrap().config.history;
+        let expected = HistoryConfig {
+            enabled: false,
+            max_entries: 0,
+        };
+        assert_eq!(saved, expected);
     }
 
     #[test]

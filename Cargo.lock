@@ -1986,6 +1986,7 @@ name = "rwasr"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "block2",
  "bzip2 0.6.1",
  "clap",
  "cpal",

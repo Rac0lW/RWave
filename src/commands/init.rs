@@ -1,11 +1,12 @@
-use super::model;
+use super::{confirm, model, permissions, sign};
 use crate::asr;
 use crate::catalog::{self, Model, PACKS, Pack};
+use crate::codesign::IDENTITY;
 use crate::config::{ConfigFile, EngineKind};
 use crate::paths;
 use crate::secrets::{self, SecretSpec};
-use anyhow::{Result, bail};
-use dialoguer::{Confirm, Input, Password, Select};
+use anyhow::{Context, Result, bail};
+use dialoguer::{Input, Password, Select};
 use std::io::IsTerminal;
 
 pub fn run() -> Result<()> {
@@ -91,6 +92,19 @@ pub fn run() -> Result<()> {
     if let Some(model) = to_pull {
         model::pull(model, false)?;
     }
+    if confirm(
+        "Sign rwasr with a local certificate and set up missing macOS permissions now?",
+        true,
+    )? {
+        // The answers are saved, so neither step may fail the wizard.
+        let bin = std::env::current_exe().context("finding this executable")?;
+        if let Err(e) = sign::sign(&bin, IDENTITY) {
+            tracing::warn!("not signed: {e:#}");
+        }
+        if let Err(e) = permissions::for_terminal(&file.config, false) {
+            tracing::warn!("{e:#}");
+        }
+    }
     eprintln!(
         "next: `rwasr doctor` checks permissions, `rwasr listen` starts dictation, \
          `rwasr service install` keeps it running in the background"
@@ -152,13 +166,6 @@ fn select<T: std::fmt::Display>(prompt: &str, items: &[T], default: usize) -> Re
     Ok(Select::new()
         .with_prompt(prompt)
         .items(items)
-        .default(default)
-        .interact()?)
-}
-
-fn confirm(prompt: &str, default: bool) -> Result<bool> {
-    Ok(Confirm::new()
-        .with_prompt(prompt)
         .default(default)
         .interact()?)
 }

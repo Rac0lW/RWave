@@ -73,15 +73,14 @@ impl Polisher {
         }
     }
 
-    /// Returns the polished text, or `raw` unchanged with a warning if anything goes wrong.
-    pub fn polish_or_raw(&self, raw: &str) -> String {
+    /// `None`, with a warning if anything went wrong, means the raw text is to be used.
+    pub fn polish_or_warn(&self, raw: &str) -> Option<String> {
         if raw.trim().is_empty() {
-            return raw.to_owned();
+            return None;
         }
-        self.polish(raw).unwrap_or_else(|e| {
-            tracing::warn!("polish failed, using the raw transcript: {e:#}");
-            raw.to_owned()
-        })
+        self.polish(raw)
+            .inspect_err(|e| tracing::warn!("polish failed, using the raw transcript: {e:#}"))
+            .ok()
     }
 
     fn polish(&self, raw: &str) -> Result<String> {
@@ -131,8 +130,8 @@ mod tests {
         let reply =
             r#"{"choices":[{"message":{"content":" Hello, world. "},"finish_reason":"stop"}]}"#;
         let (url, server) = serve_once("200 OK", reply, Duration::ZERO);
-        let text = polisher(&url, Duration::from_secs(5)).polish_or_raw("um hello world");
-        assert_eq!(text, "Hello, world.");
+        let text = polisher(&url, Duration::from_secs(5)).polish_or_warn("um hello world");
+        assert_eq!(text.as_deref(), Some("Hello, world."));
 
         let request = String::from_utf8(server.join().unwrap()).unwrap();
         assert!(request.starts_with("POST /v1/chat/completions "));
@@ -154,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn failures_keep_the_raw_text() {
+    fn failures_give_no_text() {
         let replies = [
             ("500 Internal Server Error", r#"{"error":"boom"}"#),
             ("200 OK", "not json"),
@@ -167,18 +166,18 @@ mod tests {
         ];
         for (status, body) in replies {
             let (url, server) = serve_once(status, body, Duration::ZERO);
-            let text = polisher(&url, Duration::from_secs(5)).polish_or_raw("my words");
-            assert_eq!(text, "my words", "{body}");
+            let text = polisher(&url, Duration::from_secs(5)).polish_or_warn("my words");
+            assert_eq!(text, None, "{body}");
             server.join().unwrap();
         }
     }
 
     #[test]
-    fn slow_server_times_out_with_raw_text() {
+    fn slow_server_times_out() {
         let (url, _server) = serve_once("200 OK", "{}", Duration::from_secs(3));
         let start = std::time::Instant::now();
-        let text = polisher(&url, Duration::from_millis(200)).polish_or_raw("my words");
-        assert_eq!(text, "my words");
+        let text = polisher(&url, Duration::from_millis(200)).polish_or_warn("my words");
+        assert_eq!(text, None);
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 

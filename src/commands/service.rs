@@ -1,4 +1,4 @@
-use super::{ACCESSIBILITY_SETTINGS, INPUT_MONITORING_SETTINGS, status};
+use super::{permissions, sign, status};
 use crate::cli::ServiceCommand;
 use crate::ipc;
 use crate::secrets;
@@ -11,7 +11,22 @@ use std::process::Command;
 pub fn run(command: ServiceCommand) -> Result<()> {
     let service = Service::current();
     match command {
-        ServiceCommand::Install { bin, no_start } => install(&service, bin, no_start),
+        ServiceCommand::Install {
+            bin,
+            no_start,
+            sign,
+            no_sign,
+        } => {
+            let bin = match bin {
+                Some(bin) => std::path::absolute(bin)?,
+                None => std::env::current_exe().context("finding this executable")?,
+            };
+            require_executable(&bin)?;
+            if !no_sign {
+                sign::before_install(&bin, sign)?;
+            }
+            install(&service, bin, no_start)
+        }
         ServiceCommand::Uninstall => {
             if service.uninstall()? {
                 eprintln!("removed {LABEL}");
@@ -49,25 +64,9 @@ pub fn run(command: ServiceCommand) -> Result<()> {
     }
 }
 
-fn install(service: &Service, bin: Option<PathBuf>, no_start: bool) -> Result<()> {
-    let bin = match bin {
-        Some(bin) => std::path::absolute(bin)?,
-        None => std::env::current_exe().context("finding this executable")?,
-    };
-    require_executable(&bin)?;
-    service.write(&Definition::new(bin.clone()))?;
+fn install(service: &Service, bin: PathBuf, no_start: bool) -> Result<()> {
+    service.write(&Definition::new(bin))?;
     eprintln!("wrote {}", service.plist().display());
-    if no_start {
-        eprintln!("not started; run `rwasr service restart` or log in again");
-    } else {
-        warn_about_foreground(service)?;
-        service.restart()?;
-        eprintln!("started {LABEL}");
-    }
-    eprintln!(
-        "\nmacOS gives the service its own permissions, separate from your terminal's. Allow\n  {}\nunder\n  {INPUT_MONITORING_SETTINGS}\n  {ACCESSIBILITY_SETTINGS}\nand answer the Microphone question at the first recording. Then run `rwasr service restart`.\nAfter replacing the binary, macOS may ask for all of this again.",
-        bin.display()
-    );
     let keys = [&secrets::CLOUD_ASR, &secrets::POLISH];
     let from_env = keys
         .iter()
@@ -75,10 +74,18 @@ fn install(service: &Service, bin: Option<PathBuf>, no_start: bool) -> Result<()
         .any(|name| std::env::var_os(name).is_some());
     if from_env {
         eprintln!(
-            "\nAPI keys in environment variables do not reach the service; store them with `rwasr config set --keychain`."
+            "API keys in environment variables do not reach the service; store them with `rwasr config set --keychain`.\n"
         );
     }
-    Ok(())
+    if no_start {
+        eprintln!(
+            "not started; it asks for its permissions at the first start: `rwasr permissions --for-service`, or the next login"
+        );
+        return Ok(());
+    }
+    warn_about_foreground(service)?;
+    eprintln!("starting {LABEL}");
+    permissions::start_and_guide(service)
 }
 
 fn require_executable(bin: &Path) -> Result<()> {

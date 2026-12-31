@@ -8,6 +8,7 @@ macOS-first, CLI-first voice dictation & speech-to-text tool written in Rust.
 - **Global Hotkey**: Option key hybrid mode (tap to toggle, hold >400ms push-to-talk)
 - **Audio UX**: 99% system output ducking with crash-safe recovery + start/stop sound cues
 - **Service Mode**: foreground `rwasr listen` or a macOS `LaunchAgent` in the background, both controlled with `rwasr toggle` and `rwasr status`
+- **History**: every dictation is kept locally, searchable and exportable
 
 ## Quick start
 
@@ -16,6 +17,7 @@ Needs macOS on Apple Silicon and a current stable Rust toolchain. The build down
 ```sh
 cargo install --path .
 rwasr init                # engine, model download, API keys, hotkey
+rwasr permissions         # ask macOS for what is missing
 rwasr doctor              # permissions, devices, models
 rwasr listen              # tap right Option to start/stop, or hold it to talk
 ```
@@ -79,7 +81,13 @@ rwasr service uninstall
 
 `install` writes `~/Library/LaunchAgents/io.rwasr.agent.plist` for the current executable, or the one given with `--bin`. It copies `PATH`, `HOME`, `XDG_*` and `HF_ENDPOINT` into it. API keys from environment variables are not copied, so keep them in the Keychain.
 
-The service needs its own macOS permissions, separate from the terminal's: `install` prints which. Replacing the binary can make macOS forget them.
+The service needs its own macOS permissions, separate from the terminal's. `install` restarts the service, which asks for them itself, then opens the System Settings panes for those still missing and shows the binary in Finder. After an update, sign and restart in one step:
+
+```sh
+cargo install --path . && rwasr service install
+```
+
+`install` signs the binary if the local certificate from `rwasr sign` exists, and otherwise offers to create it. `--sign` creates it without asking, `--no-sign` skips signing.
 
 A running `listen` or service also takes commands from other programs, such as a keyboard launcher:
 
@@ -94,13 +102,54 @@ They talk over the Unix socket `~/.local/state/rwasr/rwasr.sock`, one JSON objec
 
 macOS grants permissions to the terminal app that runs `rwasr`: Microphone for recording, Input Monitoring for the hotkey, Accessibility for pasting. Without Accessibility the text stays on the clipboard.
 
+```sh
+rwasr permissions                   # for this terminal: system dialogs, then System Settings
+rwasr permissions --for-service     # for the background service, which is restarted
+rwasr permissions --bin <path>      # only open the panes and show this binary in Finder
+```
+
+The service opens the system dialogs once per build, so a restart loop does not repeat them. `rwasr listen --prompt-permissions` does the same in the foreground.
+
+### Keeping permissions across rebuilds
+
+macOS recognizes an unsigned or ad-hoc signed program by the hash of one build, so every `cargo install` loses the service's permissions. `rwasr sign` signs the binary with a self-signed certificate instead, and macOS then recognizes `io.rwasr.rwasr` signed by that certificate.
+
+```sh
+rwasr sign                          # --bin <path> for another binary, --identity <name> for another certificate
+rwasr sign --status
+```
+
+The certificate "rwasr Local Code Signing" is created once in the login keychain, valid for 10 years. It is not marked as trusted, because neither `codesign` nor the permissions need that. Permissions given before the first signing have to be given once more. Deleting the certificate and creating a new one also starts over.
+
+## History
+
+`listen`, `record` and `transcribe` add each text to `history.jsonl`, with the raw transcript, time, engine and, for `listen`, the active app.
+
+```sh
+rwasr history                       # the latest 20, newest last
+rwasr history list --search tokio --engine cloud --since 2026-12-01 -n 0
+rwasr history show 42               # the latest without a number
+rwasr history copy 42 --raw         # the transcript from before polish
+rwasr history export -o notes.md    # json, jsonl, csv, md or txt; stdout without -o
+rwasr history clear --before 2026-01-01
+```
+
+```toml
+[history]
+enabled = true
+max_entries = 10000     # the oldest are dropped; 0 keeps everything
+```
+
+The file is plain text that only your user can read. Turn it off with `rwasr config set history.enabled false`.
+
 ## Files
 
 | Path | Content |
 | --- | --- |
 | `~/.config/rwasr/config.toml` | Configuration |
 | `~/.local/share/rwasr/models` | Models |
-| `~/.local/state/rwasr` | Volume to restore after a crash, `listen` lock, control socket, service logs |
+| `~/.local/share/rwasr/history.jsonl` | History |
+| `~/.local/state/rwasr` | Volume to restore after a crash, `listen` lock, control socket, service logs, which build asked for permissions |
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` are honored.
 
@@ -115,7 +164,7 @@ API keys are looked up in this order: `RWASR_ASR_API_KEY` / `RWASR_POLISH_API_KE
 ## Development
 
 ```sh
-cargo test                          # unit tests
+cargo test                          # signing is tested in a throwaway keychain
 cargo test -- --include-ignored     # also those that need a desktop session, audio output and both sherpa-onnx models
 cargo clippy --all-targets -- -D warnings
 cargo check --no-default-features   # without sherpa-onnx

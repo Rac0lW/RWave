@@ -13,6 +13,7 @@ sherpa = ["dep:sherpa-onnx", "dep:bzip2", "dep:tar"]
 
 [dependencies]
 anyhow = "1.0.105"
+block2 = "0.6.2"
 bzip2 = { version = "0.6.1", optional = true }
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "0.18.2"
@@ -36,15 +37,13 @@ serde_json = "1.0.158"
 sherpa-onnx = { version = "2.0.4", optional = true }
 symphonia = { version = "0.6.1", default-features = false, features = ["aac", "adpcm", "aiff", "alac", "caf", "flac", "isomp4", "mp3", "ogg", "opt-simd", "pcm", "vorbis", "wav"] }
 tar = { version = "0.4.47", optional = true }
+tempfile = "3.27.0"
 thiserror = "2.0.28"
 tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
 toml = "1.2.3"
 toml_edit = "0.25.22"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
-
-[dev-dependencies]
-tempfile = "3.27.0"
 
 [profile.dev.package.tinyasr]
 opt-level = 3

@@ -1,7 +1,7 @@
-use super::{ACCESSIBILITY_SETTINGS, INPUT_MONITORING_SETTINGS, MICROPHONE_SETTINGS};
 use crate::audio::capture;
 use crate::audio::duck::{self, Output, Recovery};
 use crate::catalog::{self, Model, SUPPORT_FILES};
+use crate::codesign;
 use crate::config::{Config, EngineKind, OutputMode, Secret};
 use crate::http::{self, Api};
 use crate::platform::macos::audio_output::OutputDevice;
@@ -53,6 +53,7 @@ pub fn run(check_api: bool) -> Result<ExitCode> {
         }
     };
     permissions(&config, &report);
+    code_signature(&report);
     audio(&config, &mut report);
     engine(&config, &mut report);
     daemon(&report);
@@ -75,7 +76,7 @@ fn permissions(config: &Config, report: &Report) {
         MicrophoneAccess::Blocked => {
             report.warn(
                 "Microphone",
-                format!("denied; allow your terminal in {MICROPHONE_SETTINGS}"),
+                "denied for this terminal; run `rwasr permissions`",
             );
         }
     }
@@ -84,9 +85,7 @@ fn permissions(config: &Config, report: &Report) {
     } else {
         report.warn(
             "Input Monitoring",
-            format!(
-                "missing, `listen` needs it; allow your terminal in {INPUT_MONITORING_SETTINGS}"
-            ),
+            "missing for this terminal, `listen` needs it; run `rwasr permissions`",
         );
     }
     if permissions::accessibility_granted() {
@@ -94,7 +93,7 @@ fn permissions(config: &Config, report: &Report) {
     } else if config.output.mode == OutputMode::Paste {
         report.warn(
             "Accessibility",
-            format!("missing, pasting needs it; allow your terminal in {ACCESSIBILITY_SETTINGS}"),
+            "missing for this terminal, pasting needs it; run `rwasr permissions`",
         );
     } else {
         report.ok(
@@ -109,6 +108,20 @@ fn permissions(config: &Config, report: &Report) {
         );
     } else {
         report.ok("Secure Input", "inactive");
+    }
+}
+
+fn code_signature(report: &Report) {
+    let signature = std::env::current_exe()
+        .map_err(Into::into)
+        .and_then(|bin| codesign::inspect(&bin));
+    match signature {
+        Ok(signature) if signature.survives_rebuilds() => report.ok("Code signature", signature),
+        Ok(signature) => report.warn(
+            "Code signature",
+            format!("{signature}: the service loses its permissions with every rebuild; run `rwasr sign`"),
+        ),
+        Err(e) => report.warn("Code signature", format!("{e:#}")),
     }
 }
 

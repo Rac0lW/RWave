@@ -22,8 +22,12 @@ pub fn config_file() -> PathBuf {
     xdg("XDG_CONFIG_HOME", ".config").join("config.toml")
 }
 
+pub fn data_dir() -> PathBuf {
+    xdg("XDG_DATA_HOME", ".local/share")
+}
+
 pub fn models_dir() -> PathBuf {
-    xdg("XDG_DATA_HOME", ".local/share").join("models")
+    data_dir().join("models")
 }
 
 pub fn state_dir() -> PathBuf {
