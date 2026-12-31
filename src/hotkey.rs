@@ -30,6 +30,15 @@ pub enum RawEvent {
     Interrupted,
 }
 
+/// A request that does not come from the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum External {
+    Toggle,
+    Start,
+    Stop,
+    Cancel,
+}
+
 /// An event as the gesture machine needs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
@@ -114,6 +123,35 @@ impl Machine {
             state: State::Recording,
             ..Self::new(config)
         }
+    }
+
+    pub fn is_recording(&self) -> bool {
+        match self.state {
+            State::Holding | State::Recording | State::RecordingArmed | State::RecordingSpoiled => {
+                true
+            }
+            State::Idle | State::Armed { .. } | State::Spoiled => false,
+        }
+    }
+
+    /// Acts on a request from outside. If Option happens to be down, its release does nothing.
+    /// Starting twice or stopping while idle is not an error.
+    pub fn external(&mut self, request: External) -> Option<Action> {
+        let recording = self.is_recording();
+        let action = match (request, recording) {
+            (External::Toggle | External::Start, false) => Action::ToggleStart,
+            (External::Toggle | External::Stop, true) => Action::ToggleStop,
+            (External::Cancel, true) => Action::Cancel,
+            (External::Start, true) | (External::Stop | External::Cancel, false) => return None,
+        };
+        let option_is_down = !matches!(self.state, State::Idle | State::Recording);
+        self.state = match (recording, option_is_down) {
+            (false, false) => State::Recording,
+            (false, true) => State::RecordingSpoiled,
+            (true, false) => State::Idle,
+            (true, true) => State::Spoiled,
+        };
+        Some(action)
     }
 
     /// The recording this machine asked for did not start.
@@ -367,6 +405,60 @@ mod tests {
         let t = Instant::now();
         assert_eq!(m.input(TargetDown, t), None);
         assert_eq!(m.input(TargetUp, t), Some(Action::ToggleStop));
+    }
+
+    #[test]
+    fn external_requests_and_taps_control_the_same_recording() {
+        let mut m = Machine::new(&HotkeyConfig::default());
+        let t = Instant::now();
+        assert_eq!(m.external(External::Toggle), Some(Action::ToggleStart));
+        assert!(m.is_recording());
+        assert_eq!(m.external(External::Start), None);
+        assert_eq!(m.input(TargetDown, t), None);
+        assert_eq!(m.input(TargetUp, t), Some(Action::ToggleStop));
+
+        m.input(TargetDown, t);
+        assert_eq!(m.input(TargetUp, t), Some(Action::ToggleStart));
+        assert_eq!(m.external(External::Toggle), Some(Action::ToggleStop));
+        assert!(!m.is_recording());
+        assert_eq!(m.external(External::Stop), None);
+        assert_eq!(m.external(External::Cancel), None);
+
+        m.external(External::Start);
+        assert_eq!(m.input(Escape, t), Some(Action::Cancel));
+        m.external(External::Start);
+        assert_eq!(m.external(External::Cancel), Some(Action::Cancel));
+        assert!(!m.is_recording());
+    }
+
+    #[test]
+    fn external_requests_while_option_is_down() {
+        let t = Instant::now();
+        let mut m = Machine::new(&HotkeyConfig::default());
+        m.input(TargetDown, t);
+        assert_eq!(m.external(External::Start), Some(Action::ToggleStart));
+        assert_eq!(m.deadline(), None);
+        assert_eq!(m.input(TargetUp, t), None);
+        assert!(m.is_recording());
+
+        let mut m = Machine::new(&HotkeyConfig::default());
+        m.input(TargetDown, t);
+        assert_eq!(
+            m.tick(t + Duration::from_millis(400)),
+            Some(Action::HoldStart)
+        );
+        assert_eq!(m.external(External::Stop), Some(Action::ToggleStop));
+        assert_eq!(m.input(TargetUp, t), None);
+        assert!(!m.is_recording());
+    }
+
+    #[test]
+    fn external_start_that_fails_returns_to_idle() {
+        let mut m = Machine::new(&HotkeyConfig::default());
+        m.external(External::Start);
+        m.abandon_recording();
+        assert!(!m.is_recording());
+        assert_eq!(m.external(External::Toggle), Some(Action::ToggleStart));
     }
 
     #[test]

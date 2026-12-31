@@ -1,5 +1,6 @@
 use super::model;
-use crate::catalog::{self, PACKS};
+use crate::asr;
+use crate::catalog::{self, Model, PACKS, Pack};
 use crate::config::{ConfigFile, EngineKind};
 use crate::paths;
 use crate::secrets::{self, SecretSpec};
@@ -15,35 +16,46 @@ pub fn run() -> Result<()> {
     // Answers are written at the end, so leaving the wizard changes nothing.
     let mut file = ConfigFile::open(&path)?;
 
-    let engine = [EngineKind::TinyAsr, EngineKind::Cloud][select(
-        "Speech recognition",
-        &[
-            "TinyASR: local and private (SenseVoice and Qwen3-ASR come in Phase 2)",
-            "Cloud: any OpenAI-compatible API",
-        ],
-        usize::from(file.config.asr.engine == EngineKind::Cloud),
-    )?];
+    let engines: Vec<_> = [
+        (
+            EngineKind::TinyAsr,
+            "TinyASR: local, small, one model per language group",
+        ),
+        (
+            EngineKind::SenseVoice,
+            "SenseVoice-Small: local, fast; Chinese, Cantonese, English, Japanese, Korean",
+        ),
+        (
+            EngineKind::Qwen3Asr,
+            "Qwen3-ASR-0.6B: local, most accurate, slower; many languages",
+        ),
+        (EngineKind::Cloud, "Cloud: any OpenAI-compatible API"),
+    ]
+    .into_iter()
+    .filter(|(engine, _)| asr::built_in(*engine))
+    .collect();
+    let labels: Vec<_> = engines.iter().map(|(_, label)| label).collect();
+    let current = engines
+        .iter()
+        .position(|(engine, _)| *engine == file.config.asr.engine)
+        .unwrap_or(0);
+    let engine = engines[select("Speech recognition", &labels, current)?].0;
     file.set("asr.engine", engine.name())?;
-    let mut to_pull = None;
-    if engine == EngineKind::TinyAsr {
-        let labels: Vec<String> = PACKS
-            .iter()
-            .map(|p| format!("{} ({} MB)", p.id, p.mb))
-            .collect();
-        let current = PACKS
-            .iter()
-            .position(|p| p.id == file.config.asr.tinyasr.model)
-            .unwrap_or(0);
-        let pack = &PACKS[select("Language model", &labels, current)?];
-        file.set("asr.tinyasr.model", pack.id)?;
-        let dir = paths::models_dir();
-        let complete =
-            pack.installed(&dir) && catalog::SUPPORT_FILES.iter().all(|f| dir.join(f).is_file());
-        if !complete && confirm("Download it now?", true)? {
-            to_pull = Some(pack);
+    let model = match engine {
+        EngineKind::TinyAsr => Some(Model::Pack(choose_pack(&mut file)?)),
+        EngineKind::SenseVoice => Some(Model::Bundle(&catalog::SENSEVOICE)),
+        EngineKind::Qwen3Asr => Some(Model::Bundle(&catalog::QWEN3_ASR)),
+        EngineKind::Cloud => {
+            ask_api(&mut file, "asr.cloud", &secrets::CLOUD_ASR)?;
+            None
         }
-    } else {
-        ask_api(&mut file, "asr.cloud", &secrets::CLOUD_ASR)?;
+    };
+    let mut to_pull = None;
+    if let Some(model) = model.filter(|m| !m.ready(&paths::models_dir())) {
+        let question = format!("Download it now ({} MB)?", model.mb());
+        if confirm(&question, true)? {
+            to_pull = Some(model);
+        }
     }
 
     let polish = confirm(
@@ -76,11 +88,28 @@ pub fn run() -> Result<()> {
 
     file.save(&path)?;
     eprintln!("saved {}", path.display());
-    if let Some(pack) = to_pull {
-        model::pull(pack, false)?;
+    if let Some(model) = to_pull {
+        model::pull(model, false)?;
     }
-    eprintln!("next: `rwasr doctor` checks permissions, `rwasr listen` starts dictation");
+    eprintln!(
+        "next: `rwasr doctor` checks permissions, `rwasr listen` starts dictation, \
+         `rwasr service install` keeps it running in the background"
+    );
     Ok(())
+}
+
+fn choose_pack(file: &mut ConfigFile) -> Result<&'static Pack> {
+    let labels: Vec<String> = PACKS
+        .iter()
+        .map(|p| format!("{} ({} MB)", p.id, p.mb))
+        .collect();
+    let current = PACKS
+        .iter()
+        .position(|p| p.id == file.config.asr.tinyasr.model)
+        .unwrap_or(0);
+    let pack = &PACKS[select("Language model", &labels, current)?];
+    file.set("asr.tinyasr.model", pack.id)?;
+    Ok(pack)
 }
 
 fn ask_api(file: &mut ConfigFile, section: &str, spec: &SecretSpec) -> Result<()> {

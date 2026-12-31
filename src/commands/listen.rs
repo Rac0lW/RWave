@@ -3,20 +3,25 @@ use crate::audio::capture::RawClip;
 use crate::audio::cue::{self, Cue};
 use crate::audio::duck::{self, Recovery};
 use crate::cli::ListenArgs;
-use crate::config::{Config, HotkeyConfig, HotkeyKey, HotkeyMode, OutputConfig, OutputMode};
-use crate::hotkey::{Action, Input, Machine};
+use crate::config::{
+    AudioConfig, Config, EngineKind, HotkeyConfig, HotkeyKey, HotkeyMode, OutputConfig, OutputMode,
+};
+use crate::hotkey::{Action, External, Input, Machine};
+use crate::ipc::{self, DaemonState, Reply};
 use crate::paths;
 use crate::pipeline::{self, Pipeline};
 use crate::platform::macos::{hotkey, paste, permissions};
 use crate::recorder::Recording;
 use anyhow::{Context, Result, bail};
 use std::fs::File;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 enum Event {
     Hotkey(Input, Instant),
+    Ipc(ipc::Command, mpsc::Sender<Reply>),
     Quit,
 }
 
@@ -24,6 +29,85 @@ enum Event {
 struct Job {
     clip: RawClip,
     target: Option<i64>,
+}
+
+struct Session {
+    audio: AudioConfig,
+    engine: EngineKind,
+    machine: Machine,
+    recording: Option<Recording>,
+    jobs: mpsc::Sender<Job>,
+    /// Jobs sent and not finished yet.
+    pending: Arc<AtomicUsize>,
+}
+
+impl Session {
+    fn perform(&mut self, action: Action) -> Result<()> {
+        match action {
+            Action::ToggleStart | Action::HoldStart => match Recording::start(&self.audio) {
+                Ok(started) => {
+                    self.recording = Some(started);
+                    eprintln!("recording…");
+                }
+                Err(e) => {
+                    self.machine.abandon_recording();
+                    return Err(e.context("cannot record"));
+                }
+            },
+            Action::ToggleStop | Action::HoldStop => {
+                if let Some(recording) = self.recording.take() {
+                    let target = paste::frontmost_pid();
+                    let clip = recording.stop();
+                    self.pending.fetch_add(1, Ordering::SeqCst);
+                    self.jobs
+                        .send(Job { clip, target })
+                        .context("the transcription thread stopped")?;
+                }
+            }
+            Action::Cancel => {
+                if let Some(recording) = self.recording.take() {
+                    recording.cancel();
+                    eprintln!("cancelled");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn answer(&mut self, command: ipc::Command) -> Reply {
+        let request = match command {
+            ipc::Command::Status => None,
+            ipc::Command::Toggle => Some(External::Toggle),
+            ipc::Command::Start => Some(External::Start),
+            ipc::Command::Stop => Some(External::Stop),
+            ipc::Command::Cancel => Some(External::Cancel),
+        };
+        let done = match request.and_then(|request| self.machine.external(request)) {
+            Some(action) => self.perform(action),
+            None => Ok(()),
+        };
+        let error = done.err().map(|e| {
+            tracing::error!("{e:#}");
+            format!("{e:#}")
+        });
+        Reply {
+            ok: error.is_none(),
+            state: Some(self.state()),
+            engine: Some(self.engine.name().into()),
+            pid: Some(std::process::id()),
+            error,
+        }
+    }
+
+    fn state(&self) -> DaemonState {
+        if self.recording.is_some() {
+            DaemonState::Recording
+        } else if self.pending.load(Ordering::SeqCst) > 0 {
+            DaemonState::Transcribing
+        } else {
+            DaemonState::Idle
+        }
+    }
 }
 
 pub fn run(args: ListenArgs) -> Result<()> {
@@ -45,72 +129,84 @@ pub fn run(args: ListenArgs) -> Result<()> {
             std::process::exit(130);
         }
     })?;
+    let on_key = events.clone();
     hotkey::watch(config.hotkey.key, move |input, at| {
-        let _ = events.send(Event::Hotkey(input, at));
+        let _ = on_key.send(Event::Hotkey(input, at));
     })?;
 
     let (jobs, queue) = mpsc::channel::<Job>();
+    let pending = Arc::new(AtomicUsize::new(0));
+    let unfinished = pending.clone();
     let output = config.output.clone();
     let cues = config.audio.cue_sounds;
-    std::thread::Builder::new()
+    let worker = std::thread::Builder::new()
         .name("transcribe".into())
-        .spawn(move || work(pipeline, queue, &output, cues))?;
+        .spawn(move || work(pipeline, queue, &unfinished, &output, cues))?;
+
+    // Declared after the lock, so the socket is gone before another instance can take over.
+    let _socket = ipc::serve(&ipc::socket_path(), move |command| ask(&events, command))
+        .inspect_err(|e| tracing::warn!("`rwasr toggle` and `status` will not work: {e:#}"));
 
     eprintln!(
         "ready: {}. Escape cancels, Ctrl+C quits.",
         usage(&config.hotkey)
     );
-    let mut machine = Machine::new(&config.hotkey);
-    let mut recording: Option<Recording> = None;
+    let mut session = Session {
+        audio: config.audio,
+        engine: config.asr.engine,
+        machine: Machine::new(&config.hotkey),
+        recording: None,
+        jobs,
+        pending,
+    };
     loop {
-        let event = match machine.deadline() {
+        let event = match session.machine.deadline() {
             Some(deadline) => {
                 inbox.recv_timeout(deadline.saturating_duration_since(Instant::now()))
             }
             None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         let action = match event {
-            Ok(Event::Hotkey(input, at)) => machine.input(input, at),
-            Err(RecvTimeoutError::Timeout) => machine.tick(Instant::now()),
+            Ok(Event::Hotkey(input, at)) => session.machine.input(input, at),
+            Err(RecvTimeoutError::Timeout) => session.machine.tick(Instant::now()),
+            Ok(Event::Ipc(command, reply)) => {
+                let _ = reply.send(session.answer(command));
+                None
+            }
             Ok(Event::Quit) => break,
-            Err(RecvTimeoutError::Disconnected) => bail!("the hotkey thread stopped"),
+            Err(RecvTimeoutError::Disconnected) => bail!("all input sources stopped"),
         };
-        match action {
-            None => {}
-            Some(Action::ToggleStart | Action::HoldStart) => {
-                match Recording::start(&config.audio) {
-                    Ok(started) => {
-                        recording = Some(started);
-                        eprintln!("recording…");
-                    }
-                    Err(e) => {
-                        tracing::error!("cannot record: {e:#}");
-                        machine.abandon_recording();
-                    }
-                }
-            }
-            Some(Action::ToggleStop | Action::HoldStop) => {
-                if let Some(recording) = recording.take() {
-                    let target = paste::frontmost_pid();
-                    let clip = recording.stop();
-                    jobs.send(Job { clip, target })
-                        .context("the transcription thread stopped")?;
-                }
-            }
-            Some(Action::Cancel) => {
-                if let Some(recording) = recording.take() {
-                    recording.cancel();
-                    eprintln!("cancelled");
-                }
-            }
+        if let Some(action) = action
+            && let Err(e) = session.perform(action)
+        {
+            tracing::error!("{e:#}");
+        }
+        if worker.is_finished() {
+            bail!("the transcription thread stopped");
         }
     }
-    drop(recording);
     eprintln!("bye");
     Ok(())
 }
 
-fn work(mut pipeline: Pipeline, queue: mpsc::Receiver<Job>, output: &OutputConfig, cues: bool) {
+/// Passes a command from a socket client to the event loop, which owns all state.
+fn ask(events: &mpsc::Sender<Event>, command: ipc::Command) -> Reply {
+    let (reply, answer) = mpsc::channel();
+    if events.send(Event::Ipc(command, reply)).is_err() {
+        return Reply::error("shutting down");
+    }
+    answer
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap_or_else(|_| Reply::error("rwasr is busy, try again"))
+}
+
+fn work(
+    mut pipeline: Pipeline,
+    queue: mpsc::Receiver<Job>,
+    unfinished: &AtomicUsize,
+    output: &OutputConfig,
+    cues: bool,
+) {
     for job in queue {
         if let Err(e) = handle(&mut pipeline, job, output) {
             tracing::error!("dictation failed: {e:#}");
@@ -118,6 +214,7 @@ fn work(mut pipeline: Pipeline, queue: mpsc::Receiver<Job>, output: &OutputConfi
                 cue::play(Cue::Cancel);
             }
         }
+        unfinished.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -162,7 +259,7 @@ fn lock_single_instance() -> Result<File> {
 fn check_permissions(config: &Config) -> Result<()> {
     if !permissions::input_monitoring_granted() && !permissions::request_input_monitoring() {
         bail!(
-            "the hotkey needs Input Monitoring: allow your terminal in {INPUT_MONITORING_SETTINGS}, then restart it"
+            "the hotkey needs Input Monitoring: allow your terminal (or rwasr itself, for the background service) in {INPUT_MONITORING_SETTINGS}, then restart it"
         );
     }
     if config.output.mode == OutputMode::Paste
@@ -170,7 +267,7 @@ fn check_permissions(config: &Config) -> Result<()> {
         && !permissions::request_accessibility()
     {
         tracing::warn!(
-            "pasting needs Accessibility: allow your terminal in {ACCESSIBILITY_SETTINGS}. Until then text goes to the clipboard"
+            "pasting needs Accessibility: allow your terminal (or rwasr itself, for the background service) in {ACCESSIBILITY_SETTINGS}. Until then text goes to the clipboard"
         );
     }
     Ok(())
@@ -186,5 +283,57 @@ fn usage(hotkey: &HotkeyConfig) -> String {
         HotkeyMode::Hybrid => format!("tap {key} to start and stop, or hold it while speaking"),
         HotkeyMode::Toggle => format!("tap {key} to start and stop"),
         HotkeyMode::Hold => format!("hold {key} while speaking"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A session whose microphone does not exist, so nothing is ever recorded.
+    fn session() -> Session {
+        Session {
+            audio: AudioConfig {
+                input_device: "rwasr-test-no-such-device".into(),
+                duck_percent: 0,
+                cue_sounds: false,
+            },
+            engine: EngineKind::SenseVoice,
+            machine: Machine::new(&HotkeyConfig::default()),
+            recording: None,
+            jobs: mpsc::channel().0,
+            pending: Arc::default(),
+        }
+    }
+
+    #[test]
+    fn idle_commands_report_the_state() {
+        let mut session = session();
+        for command in [
+            ipc::Command::Status,
+            ipc::Command::Stop,
+            ipc::Command::Cancel,
+        ] {
+            let reply = session.answer(command);
+            assert!(reply.ok);
+            assert_eq!(reply.state, Some(DaemonState::Idle));
+            assert_eq!(reply.engine.as_deref(), Some("sensevoice"));
+        }
+        session.pending.store(1, Ordering::SeqCst);
+        let state = session.answer(ipc::Command::Status).state;
+        assert_eq!(state, Some(DaemonState::Transcribing));
+    }
+
+    #[test]
+    #[ignore = "looks at the audio devices and the ducking state in XDG_STATE_HOME"]
+    fn a_recording_that_cannot_start_is_reported_and_leaves_idle() {
+        let mut session = session();
+        for command in [ipc::Command::Toggle, ipc::Command::Start] {
+            let reply = session.answer(command);
+            assert!(!reply.ok);
+            assert_eq!(reply.state, Some(DaemonState::Idle));
+            assert!(reply.error.unwrap().contains("cannot record"));
+            assert!(!session.machine.is_recording());
+        }
     }
 }

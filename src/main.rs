@@ -1,17 +1,21 @@
 mod asr;
 mod audio;
+#[cfg(feature = "sherpa")]
+mod bundle;
 mod catalog;
 mod cli;
 mod commands;
 mod config;
 mod hotkey;
 mod http;
+mod ipc;
 mod paths;
 mod pipeline;
 mod platform;
 mod polish;
 mod recorder;
 mod secrets;
+mod service;
 #[cfg(test)]
 mod test_http;
 

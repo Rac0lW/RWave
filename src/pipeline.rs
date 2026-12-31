@@ -1,6 +1,6 @@
 use crate::asr::{self, AsrEngine, Transcript};
 use crate::cli::AsrOverrides;
-use crate::config::Config;
+use crate::config::{Config, EngineKind};
 use crate::polish::Polisher;
 use anyhow::Result;
 
@@ -40,7 +40,11 @@ pub fn apply_overrides(config: &mut Config, args: &AsrOverrides) {
     }
     if let Some(lang) = &args.lang {
         config.asr.tinyasr.lang = lang.clone();
+        config.asr.sensevoice.language = lang.clone();
         config.asr.cloud.language = Some(lang.clone());
+        if config.asr.engine == EngineKind::Qwen3Asr {
+            tracing::warn!("--lang has no effect: qwen3-asr always detects the language");
+        }
     }
     if args.polish {
         config.polish.enabled = true;

@@ -4,6 +4,9 @@ mod init;
 mod listen;
 mod model;
 mod record;
+mod service;
+mod status;
+mod toggle;
 mod transcribe;
 
 use crate::asr::SAMPLE_RATE;
@@ -21,6 +24,9 @@ pub fn run(command: Command) -> Result<ExitCode> {
         Command::Transcribe(args) => transcribe::run(args)?,
         Command::Record(args) => return record::run(args),
         Command::Listen(args) => listen::run(args)?,
+        Command::Toggle(args) => toggle::run(&args)?,
+        Command::Status { json } => status::run(json)?,
+        Command::Service(command) => service::run(command)?,
         Command::Doctor { check_api } => return doctor::run(check_api),
     }
     Ok(ExitCode::SUCCESS)

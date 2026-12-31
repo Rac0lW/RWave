@@ -1,13 +1,14 @@
 use super::{ACCESSIBILITY_SETTINGS, INPUT_MONITORING_SETTINGS, MICROPHONE_SETTINGS};
 use crate::audio::capture;
 use crate::audio::duck::{self, Output, Recovery};
-use crate::catalog::{self, PACKS, SUPPORT_FILES};
+use crate::catalog::{self, Model, SUPPORT_FILES};
 use crate::config::{Config, EngineKind, OutputMode, Secret};
 use crate::http::{self, Api};
 use crate::platform::macos::audio_output::OutputDevice;
 use crate::platform::macos::permissions::{self, MicrophoneAccess};
 use crate::secrets::{self, SecretSpec};
-use crate::{asr, paths};
+use crate::service::Service;
+use crate::{asr, ipc, paths};
 use anyhow::{Context, Result};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -54,6 +55,7 @@ pub fn run(check_api: bool) -> Result<ExitCode> {
     permissions(&config, &report);
     audio(&config, &mut report);
     engine(&config, &mut report);
+    daemon(&report);
     if check_api {
         apis(&config, &mut report);
     }
@@ -150,17 +152,16 @@ fn audio(config: &Config, report: &mut Report) {
 
 fn engine(config: &Config, report: &mut Report) {
     let dir = paths::models_dir();
-    let installed: Vec<_> = PACKS
-        .iter()
-        .filter(|p| p.installed(&dir))
-        .map(|p| p.id)
-        .collect();
+    let installed: Vec<_> = Model::all().filter(|m| m.installed(&dir)).collect();
     if !installed.is_empty() {
-        report.ok("Models", installed.join(", "));
+        let ids: Vec<_> = installed.iter().map(|m| m.id()).collect();
+        report.ok("Models", ids.join(", "));
+    }
+    if installed.iter().any(|m| matches!(m, Model::Pack(_))) {
         for file in SUPPORT_FILES.iter().filter(|f| !dir.join(f).is_file()) {
             report.warn(
                 "Models",
-                format!("{file} is missing; pull any model to get it"),
+                format!("{file} is missing; pull any TinyASR model to get it"),
             );
         }
     }
@@ -176,6 +177,23 @@ fn engine(config: &Config, report: &mut Report) {
         }
         Ok(_) => report.ok("ASR engine", kind.name()),
         Err(e) => report.fail("ASR engine", format!("{e:#}")),
+    }
+}
+
+/// Says nothing about a service that is not installed: it is optional.
+fn daemon(report: &Report) {
+    match ipc::request(&ipc::socket_path(), ipc::Command::Status) {
+        Ok(Some(reply)) => report.ok("Daemon", reply),
+        Ok(None) => report.ok("Daemon", "not running"),
+        Err(e) => report.warn("Daemon", format!("{e:#}")),
+    }
+    let service = Service::current();
+    match service.status() {
+        Ok(status) if status.installed || status.job.is_some() => {
+            report.ok("LaunchAgent", status);
+        }
+        Ok(_) => {}
+        Err(e) => report.warn("LaunchAgent", format!("{e:#}")),
     }
 }
 

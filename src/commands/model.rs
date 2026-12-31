@@ -1,11 +1,12 @@
-use crate::catalog::{self, PACKS, PHASE_2, Pack, SUPPORT_FILES};
+use crate::asr;
+use crate::catalog::{Bundle, Model, PACKS, Pack, SUPPORT_FILES};
 use crate::cli::ModelCommand;
-use crate::config::{Config, ConfigFile, EngineKind};
+use crate::config::{Config, ConfigFile};
 use crate::paths;
 use anyhow::{Context, Result, bail};
 use flate2::read::GzDecoder;
 use indicatif::{ProgressBar, ProgressStyle};
-use reqwest::blocking::Client;
+use reqwest::blocking::{Client, Response};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -26,12 +27,9 @@ pub fn run(command: ModelCommand) -> Result<()> {
     }
 }
 
-fn known(name: &str) -> Result<&'static Pack> {
-    if PHASE_2.contains(&name) {
-        bail!("`{name}`: Phase 2 engine — coming next");
-    }
-    if let Some(pack) = catalog::find(name) {
-        return Ok(pack);
+fn known(name: &str) -> Result<Model> {
+    if let Some(model) = Model::find(name) {
+        return Ok(model);
     }
     let covering: Vec<_> = PACKS
         .iter()
@@ -50,43 +48,74 @@ fn known(name: &str) -> Result<&'static Pack> {
 fn list() -> Result<()> {
     let dir = paths::models_dir();
     let config = Config::load()?;
-    let active = (config.asr.engine == EngineKind::TinyAsr).then_some(&*config.asr.tinyasr.model);
     println!(
         "  {:<20} {:<10} {:>9}  STATUS",
         "MODEL", "ENGINE", "DOWNLOAD"
     );
-    for pack in PACKS {
-        let mark = if active == Some(pack.id) { '*' } else { ' ' };
-        let status = if pack.installed(&dir) {
-            "installed"
+    for model in Model::all() {
+        let mark = if model.is_selected(&config.asr) {
+            '*'
         } else {
-            "-"
+            ' '
+        };
+        let status = match (model.installed(&dir), asr::built_in(model.engine())) {
+            (true, true) => "installed",
+            (true, false) => "installed, but this build lacks the engine",
+            (false, true) => "-",
+            (false, false) => "needs a build with the `sherpa` feature",
         };
         println!(
             "{mark} {:<20} {:<10} {:>6} MB  {status}",
-            pack.id, "tinyasr", pack.mb
+            model.id(),
+            model.engine().name(),
+            model.mb()
         );
     }
-    for (id, engine) in PHASE_2.iter().zip(["sensevoice", "qwen3-asr"]) {
-        println!("  {id:<20} {engine:<10} {:>9}  Phase 2 (coming next)", "-");
-    }
-    println!("\n* = selected. Model names are the languages they cover.");
+    println!("\n* = selected. TinyASR model names are the languages they cover.");
     Ok(())
 }
 
-pub fn pull(pack: &Pack, force: bool) -> Result<()> {
+pub fn pull(model: Model, force: bool) -> Result<()> {
+    asr::require_built_in(model.engine())?;
     let dir = paths::models_dir();
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    let endpoint = std::env::var("HF_ENDPOINT")
-        .ok()
-        .filter(|e| !e.trim().is_empty())
-        .unwrap_or_else(|| "https://huggingface.co".into());
-    let base = format!("{}/{REPOSITORY}", endpoint.trim().trim_end_matches('/'));
     // The default total timeout would abort large downloads on slow links.
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .timeout(None)
         .build()?;
+    match model {
+        Model::Pack(pack) => pull_pack(&client, pack, &dir, force)?,
+        Model::Bundle(bundle) => pull_bundle(&client, bundle, &dir, force)?,
+    }
+    eprintln!("`{}` is ready in {}", model.id(), dir.display());
+    Ok(())
+}
+
+#[cfg(feature = "sherpa")]
+fn pull_bundle(client: &Client, bundle: &Bundle, dir: &Path, force: bool) -> Result<()> {
+    if bundle.installed(dir) && !force {
+        eprintln!("{}: already installed", bundle.id);
+        return Ok(());
+    }
+    let url = crate::bundle::url(bundle)?;
+    let (response, bar) = open(client, &url, bundle.id)?;
+    let installed = crate::bundle::install(bundle, bar.wrap_read(response), dir);
+    bar.finish();
+    installed.with_context(|| format!("installing {} from {url}", bundle.id))
+}
+
+#[cfg(not(feature = "sherpa"))]
+fn pull_bundle(_: &Client, bundle: &Bundle, _: &Path, _: bool) -> Result<()> {
+    asr::require_built_in(bundle.engine)
+}
+
+fn pull_pack(client: &Client, pack: &Pack, dir: &Path, force: bool) -> Result<()> {
+    let endpoint = std::env::var("HF_ENDPOINT")
+        .ok()
+        .filter(|e| !e.trim().is_empty())
+        .unwrap_or_else(|| "https://huggingface.co".into());
+    let base = format!("{}/{REPOSITORY}", endpoint.trim().trim_end_matches('/'));
     let pack_file = pack.file();
     for file in SUPPORT_FILES.into_iter().chain([&*pack_file]) {
         let target = dir.join(file);
@@ -94,16 +123,14 @@ pub fn pull(pack: &Pack, force: bool) -> Result<()> {
             eprintln!("{file}: already installed");
             continue;
         }
-        fetch(&client, &format!("{base}/{file}.gz"), &target)
+        fetch(client, &format!("{base}/{file}.gz"), &target)
             .with_context(|| format!("downloading {file}"))?;
     }
-    eprintln!("`{}` is ready in {}", pack.id, dir.display());
     Ok(())
 }
 
-/// Downloads and decompresses to a temporary file, then renames it into place. The gzip checksum
-/// catches truncated or damaged downloads.
-fn fetch(client: &Client, url: &str, target: &Path) -> Result<()> {
+/// Starts a download and its progress bar.
+fn open(client: &Client, url: &str, name: &str) -> Result<(Response, ProgressBar)> {
     let response = client.get(url).send()?.error_for_status()?;
     let bar = match response.content_length() {
         Some(length) => ProgressBar::new(length).with_style(ProgressStyle::with_template(
@@ -111,8 +138,15 @@ fn fetch(client: &Client, url: &str, target: &Path) -> Result<()> {
         )?),
         None => ProgressBar::new_spinner(),
     };
+    bar.set_message(name.to_owned());
+    Ok((response, bar))
+}
+
+/// Downloads and decompresses to a temporary file, then renames it into place. The gzip checksum
+/// catches truncated or damaged downloads.
+fn fetch(client: &Client, url: &str, target: &Path) -> Result<()> {
     let name = target.file_name().unwrap_or_default().to_string_lossy();
-    bar.set_message(name.clone().into_owned());
+    let (response, bar) = open(client, url, &name)?;
 
     let partial = target.with_file_name(format!("{name}.{}.part", std::process::id()));
     let unpacked = unpack(bar.wrap_read(response), &partial)
@@ -134,32 +168,45 @@ fn unpack(compressed: impl Read, target: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn activate(pack: &Pack) -> Result<()> {
+fn activate(model: Model) -> Result<()> {
+    asr::require_built_in(model.engine())?;
     let path = paths::config_file();
     let mut file = ConfigFile::open(&path)?;
-    file.set("asr.engine", EngineKind::TinyAsr.name())?;
-    file.set("asr.tinyasr.model", pack.id)?;
+    file.set("asr.engine", model.engine().name())?;
+    if let Model::Pack(pack) = model {
+        file.set("asr.tinyasr.model", pack.id)?;
+    }
     file.save(&path)?;
-    eprintln!("using `{}`", pack.id);
-    if !pack.installed(&paths::models_dir()) {
-        eprintln!(
-            "it is not installed yet: run `rwasr model pull {}`",
-            pack.id
-        );
+    let id = model.id();
+    eprintln!("using `{id}`");
+    if !model.installed(&paths::models_dir()) {
+        eprintln!("it is not installed yet: run `rwasr model pull {id}`");
     }
     Ok(())
 }
 
-fn remove(pack: &Pack) -> Result<()> {
-    let path = paths::models_dir().join(pack.file());
-    match std::fs::remove_file(&path) {
+fn remove(model: Model) -> Result<()> {
+    let dir = paths::models_dir();
+    let (path, removed) = match model {
+        Model::Pack(pack) => {
+            let path = dir.join(pack.file());
+            let removed = std::fs::remove_file(&path);
+            (path, removed)
+        }
+        Model::Bundle(bundle) => {
+            let path = bundle.dir(&dir);
+            let removed = std::fs::remove_dir_all(&path);
+            (path, removed)
+        }
+    };
+    match removed {
         Ok(()) => eprintln!("removed {}", path.display()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            bail!("`{}` is not installed", pack.id)
+            bail!("`{}` is not installed", model.id())
         }
         Err(e) => return Err(e).with_context(|| format!("removing {}", path.display())),
     }
-    if Config::load()?.asr.tinyasr.model == pack.id {
+    if model.is_selected(&Config::load()?.asr) {
         eprintln!("note: it is still the configured model; pick another with `rwasr model use`");
     }
     Ok(())
@@ -197,8 +244,14 @@ mod tests {
     fn model_names_are_checked() {
         let error = |name| known(name).unwrap_err().to_string();
         assert!(known("zh").is_ok());
-        assert!(error("sensevoice-small").contains("Phase 2"));
-        assert!(error("qwen3-asr-0.6b").contains("Phase 2"));
+        assert_eq!(
+            known("sensevoice-small").unwrap().engine().name(),
+            "sensevoice"
+        );
+        assert_eq!(
+            known("qwen3-asr-0.6b").unwrap().engine().name(),
+            "qwen3-asr"
+        );
         assert!(error("en").contains("en-es-it-pt"));
         assert!(error("../x").contains("unknown model"));
     }

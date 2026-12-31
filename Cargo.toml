@@ -6,8 +6,14 @@ license = "Apache-2.0"
 description = "macOS-first, CLI-first voice dictation"
 rust-version = "1.90"
 
+[features]
+default = ["sherpa"]
+# Local SenseVoice and Qwen3-ASR engines. The build downloads a prebuilt static library.
+sherpa = ["dep:sherpa-onnx", "dep:bzip2", "dep:tar"]
+
 [dependencies]
 anyhow = "1.0.105"
+bzip2 = { version = "0.6.1", optional = true }
 clap = { version = "4.6.10", features = ["derive"] }
 cpal = "0.18.2"
 ctrlc = { version = "3.5.4", features = ["termination"] }
@@ -27,7 +33,9 @@ rtrb = "0.4.1"
 rubato = "5.2.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.158"
+sherpa-onnx = { version = "2.0.4", optional = true }
 symphonia = { version = "0.6.1", default-features = false, features = ["aac", "adpcm", "aiff", "alac", "caf", "flac", "isomp4", "mp3", "ogg", "opt-simd", "pcm", "vorbis", "wav"] }
+tar = { version = "0.4.47", optional = true }
 thiserror = "2.0.28"
 tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
 toml = "1.2.3"

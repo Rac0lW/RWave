@@ -11,6 +11,13 @@ fn xdg(var: &str, fallback: &str) -> PathBuf {
     .join("rwasr")
 }
 
+/// Per-user LaunchAgent definitions.
+pub fn launch_agents_dir() -> PathBuf {
+    std::env::home_dir()
+        .unwrap_or_default()
+        .join("Library/LaunchAgents")
+}
+
 pub fn config_file() -> PathBuf {
     xdg("XDG_CONFIG_HOME", ".config").join("config.toml")
 }

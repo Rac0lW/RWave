@@ -29,6 +29,17 @@ pub enum Command {
     Record(RecordArgs),
     /// Dictate anywhere with the global Option hotkey (runs in the foreground)
     Listen(ListenArgs),
+    /// Start or stop dictation in the running `listen` or service
+    Toggle(ToggleArgs),
+    /// Show what the running `listen` or service is doing
+    Status {
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run `listen` in the background as a macOS LaunchAgent
+    #[command(subcommand)]
+    Service(ServiceCommand),
     /// Check permissions, devices, models and API access
     Doctor {
         /// Also contact the configured cloud ASR and polish endpoints
@@ -92,6 +103,52 @@ pub enum ModelCommand {
 }
 
 #[derive(Args)]
+#[group(multiple = false)]
+pub struct ToggleArgs {
+    /// Start recording; do nothing if already recording
+    #[arg(long)]
+    pub start: bool,
+    /// Stop recording and transcribe; do nothing if not recording
+    #[arg(long)]
+    pub stop: bool,
+    /// Throw the current recording away
+    #[arg(long)]
+    pub cancel: bool,
+}
+
+#[derive(Subcommand)]
+pub enum ServiceCommand {
+    /// Install the LaunchAgent and start it now and at every login
+    Install {
+        /// Executable to run instead of this one
+        #[arg(long)]
+        bin: Option<PathBuf>,
+        /// Only write the LaunchAgent; it starts at the next login
+        #[arg(long)]
+        no_start: bool,
+    },
+    /// Stop the service and remove its LaunchAgent
+    Uninstall,
+    /// Start the installed service
+    Start,
+    /// Stop the service until the next login or `start`
+    Stop,
+    /// Stop and start the service, e.g. after a config change
+    Restart,
+    /// Show the LaunchAgent and the running service
+    Status,
+    /// Show the service logs
+    Logs {
+        /// Lines to show from the end of each log
+        #[arg(short = 'n', long, default_value_t = 50)]
+        lines: u32,
+        /// Keep printing new lines
+        #[arg(short, long)]
+        follow: bool,
+    },
+}
+
+#[derive(Args)]
 pub struct AsrOverrides {
     /// Speech recognition engine
     #[arg(long, value_enum)]
@@ -140,5 +197,12 @@ mod tests {
     #[test]
     fn cli_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn toggle_accepts_one_flag_at_most() {
+        assert!(Cli::try_parse_from(["rwasr", "toggle"]).is_ok());
+        assert!(Cli::try_parse_from(["rwasr", "toggle", "--start"]).is_ok());
+        assert!(Cli::try_parse_from(["rwasr", "toggle", "--start", "--stop"]).is_err());
     }
 }

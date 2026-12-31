@@ -1,13 +1,19 @@
 use crate::paths;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
-use std::path::Path;
+use std::num::NonZeroU16;
+use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
 
 /// Keys that hold credentials. Their values are masked in every listing.
 pub const SECRET_KEYS: [&str; 2] = ["asr.cloud.api_key", "polish.api_key"];
 /// Valid keys that have no default, so they are absent from a serialized default config.
-const OPTIONAL_KEYS: [&str; 4] = [
+const OPTIONAL_KEYS: [&str; 9] = [
+    "asr.sensevoice.model_dir",
+    "asr.qwen3_asr.hotwords",
+    "asr.qwen3_asr.max_total_len",
+    "asr.qwen3_asr.max_new_tokens",
+    "asr.qwen3_asr.model_dir",
     "asr.cloud.api_key",
     "asr.cloud.language",
     "polish.api_key",
@@ -77,6 +83,8 @@ pub struct Config {
 pub struct AsrConfig {
     pub engine: EngineKind,
     pub tinyasr: TinyAsrConfig,
+    pub sensevoice: SenseVoiceConfig,
+    pub qwen3_asr: Qwen3AsrConfig,
     pub cloud: CloudConfig,
 }
 
@@ -98,6 +106,59 @@ impl Default for TinyAsrConfig {
             threads: 4,
             beam: 4,
             use_tinypar: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SenseVoiceConfig {
+    pub language: String,
+    /// Write numbers and punctuation the way people do ("9:30" instead of "half past nine").
+    pub use_itn: bool,
+    pub threads: u16,
+    pub provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_dir: Option<PathBuf>,
+}
+
+impl Default for SenseVoiceConfig {
+    fn default() -> Self {
+        Self {
+            language: "auto".into(),
+            use_itn: true,
+            threads: 4,
+            provider: "cpu".into(),
+            model_dir: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Qwen3AsrConfig {
+    pub threads: u16,
+    pub provider: String,
+    /// Comma-separated words the model should prefer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hotwords: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_total_len: Option<NonZeroU16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_new_tokens: Option<NonZeroU16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_dir: Option<PathBuf>,
+}
+
+impl Default for Qwen3AsrConfig {
+    fn default() -> Self {
+        Self {
+            threads: 4,
+            provider: "cpu".into(),
+            hotwords: None,
+            max_total_len: None,
+            max_new_tokens: None,
+            model_dir: None,
         }
     }
 }
@@ -482,6 +543,55 @@ mod tests {
         let c = Config::default();
         assert_eq!(c.get("asr.tinyasr.beam").unwrap(), Some(4.into()));
         assert_eq!(c.get("polish.api_key").unwrap(), None);
+    }
+
+    #[test]
+    fn local_engine_sections_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let defaults = Config::default();
+        let cases = [
+            ("asr.sensevoice.language", "yue", Some("auto".into())),
+            ("asr.sensevoice.use_itn", "false", Some(true.into())),
+            ("asr.sensevoice.threads", "2", Some(4.into())),
+            ("asr.sensevoice.provider", "coreml", Some("cpu".into())),
+            ("asr.sensevoice.model_dir", "/m/sv", None),
+            ("asr.qwen3_asr.threads", "8", Some(4.into())),
+            ("asr.qwen3_asr.provider", "coreml", Some("cpu".into())),
+            ("asr.qwen3_asr.hotwords", "Tokio, 语音", None),
+            ("asr.qwen3_asr.max_total_len", "1024", None),
+            ("asr.qwen3_asr.max_new_tokens", "256", None),
+            ("asr.qwen3_asr.model_dir", "/m/q3", None),
+        ];
+        for (key, text, default) in cases {
+            assert_eq!(defaults.get(key).unwrap(), default, "{key}");
+            let mut f = ConfigFile::open(&path).unwrap();
+            f.set(key, text).unwrap();
+            f.save(&path).unwrap();
+
+            let mut f = ConfigFile::open(&path).unwrap();
+            let value = f.config.get(key).unwrap().unwrap();
+            let shown = value.as_str().map_or_else(|| value.to_string(), Into::into);
+            assert_eq!(shown, text, "{key}");
+            assert!(f.unset(key).unwrap(), "{key}");
+            assert_eq!(f.config.get(key).unwrap(), default, "{key}");
+        }
+        let c = ConfigFile::open(&path).unwrap().config;
+        assert_eq!(c.asr.sensevoice.model_dir, Some("/m/sv".into()));
+        assert_eq!(c.asr.qwen3_asr.max_total_len, NonZeroU16::new(1024));
+        assert_eq!(
+            toml::from_str::<Config>(&toml::to_string(&c).unwrap()).unwrap(),
+            c
+        );
+    }
+
+    #[test]
+    fn local_engine_limits_must_be_positive() {
+        let mut f = ConfigFile::parse("").unwrap();
+        assert!(f.set("asr.qwen3_asr.max_new_tokens", "0").is_err());
+        assert!(f.set("asr.qwen3_asr.max_total_len", "-1").is_err());
+        assert!(f.set("asr.sensevoice.threads", "-1").is_err());
+        assert!(f.set("asr.sensevoice.nope", "1").is_err());
     }
 
     #[test]
