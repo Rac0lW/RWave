@@ -1,0 +1,47 @@
+[package]
+name = "rwasr"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "macOS-first, CLI-first voice dictation"
+rust-version = "1.90"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+cpal = "0.18.2"
+ctrlc = { version = "3.5.4", features = ["termination"] }
+dialoguer = "0.12.1"
+flate2 = "1.2.0"
+hound = "3.5.1"
+indicatif = "0.18.6"
+libc = "0.2.192"
+objc2 = "0.6.5"
+objc2-app-kit = "0.3.2"
+objc2-core-audio = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
+objc2-foundation = "0.3.2"
+reqwest = { version = "0.13.6", default-features = false, features = ["blocking", "json", "multipart", "rustls", "system-proxy"] }
+rtrb = "0.4.1"
+rubato = "5.2.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "adpcm", "aiff", "alac", "caf", "flac", "isomp4", "mp3", "ogg", "opt-simd", "pcm", "vorbis", "wav"] }
+thiserror = "2.0.28"
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }
+toml = "1.2.3"
+toml_edit = "0.25.22"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[profile.dev.package.tinyasr]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

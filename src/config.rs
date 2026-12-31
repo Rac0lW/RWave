@@ -1,0 +1,516 @@
+use crate::paths;
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::path::Path;
+use toml_edit::DocumentMut;
+
+/// Keys that hold credentials. Their values are masked in every listing.
+pub const SECRET_KEYS: [&str; 2] = ["asr.cloud.api_key", "polish.api_key"];
+/// Valid keys that have no default, so they are absent from a serialized default config.
+const OPTIONAL_KEYS: [&str; 4] = [
+    "asr.cloud.api_key",
+    "asr.cloud.language",
+    "polish.api_key",
+    "polish.system_prompt",
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+pub enum EngineKind {
+    #[default]
+    #[serde(rename = "tinyasr")]
+    #[value(name = "tinyasr")]
+    TinyAsr,
+    #[serde(rename = "sensevoice")]
+    #[value(name = "sensevoice")]
+    SenseVoice,
+    #[serde(rename = "qwen3-asr")]
+    #[value(name = "qwen3-asr")]
+    Qwen3Asr,
+    #[serde(rename = "cloud")]
+    #[value(name = "cloud")]
+    Cloud,
+}
+
+impl EngineKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::TinyAsr => "tinyasr",
+            Self::SenseVoice => "sensevoice",
+            Self::Qwen3Asr => "qwen3-asr",
+            Self::Cloud => "cloud",
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&mask(&self.0))
+    }
+}
+
+pub fn mask(secret: &str) -> String {
+    let chars: Vec<char> = secret.chars().collect();
+    if chars.len() < 12 {
+        return "****".into();
+    }
+    let head: String = chars[..3].iter().collect();
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    format!("{head}****{tail}")
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub asr: AsrConfig,
+    pub polish: PolishConfig,
+    pub hotkey: HotkeyConfig,
+    pub audio: AudioConfig,
+    pub output: OutputConfig,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AsrConfig {
+    pub engine: EngineKind,
+    pub tinyasr: TinyAsrConfig,
+    pub cloud: CloudConfig,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TinyAsrConfig {
+    pub model: String,
+    pub lang: String,
+    pub threads: usize,
+    pub beam: usize,
+    pub use_tinypar: bool,
+}
+
+impl Default for TinyAsrConfig {
+    fn default() -> Self {
+        Self {
+            model: "zh".into(),
+            lang: "auto".into(),
+            threads: 4,
+            beam: 4,
+            use_tinypar: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CloudConfig {
+    pub base_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<Secret>,
+    pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    pub timeout_secs: u64,
+}
+
+impl Default for CloudConfig {
+    fn default() -> Self {
+        Self {
+            base_url: "https://api.openai.com/v1".into(),
+            api_key: None,
+            model: "whisper-1".into(),
+            language: None,
+            timeout_secs: 30,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PolishPreset {
+    #[default]
+    Clean,
+    Code,
+    Concise,
+    TranslateEn,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PolishConfig {
+    pub enabled: bool,
+    pub base_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<Secret>,
+    pub model: String,
+    pub timeout_secs: u64,
+    pub preset: PolishPreset,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+    pub glossary: Vec<String>,
+}
+
+impl Default for PolishConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            base_url: "https://api.openai.com/v1".into(),
+            api_key: None,
+            model: "gpt-4o-mini".into(),
+            timeout_secs: 15,
+            preset: PolishPreset::Clean,
+            system_prompt: None,
+            glossary: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[allow(clippy::enum_variant_names)] // the names are the config values
+pub enum HotkeyKey {
+    #[default]
+    RightOption,
+    LeftOption,
+    AnyOption,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HotkeyMode {
+    #[default]
+    Hybrid,
+    Toggle,
+    Hold,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HotkeyConfig {
+    pub key: HotkeyKey,
+    pub mode: HotkeyMode,
+    pub hold_threshold_ms: u64,
+}
+
+impl Default for HotkeyConfig {
+    fn default() -> Self {
+        Self {
+            key: HotkeyKey::RightOption,
+            mode: HotkeyMode::Hybrid,
+            hold_threshold_ms: 400,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AudioConfig {
+    pub input_device: String,
+    #[serde(deserialize_with = "clamped_percent")]
+    pub duck_percent: u8,
+    pub cue_sounds: bool,
+}
+
+fn clamped_percent<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+    Ok(i64::deserialize(d)?.clamp(0, 100) as u8)
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            input_device: "auto".into(),
+            duck_percent: 99,
+            cue_sounds: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputMode {
+    #[default]
+    Paste,
+    Clipboard,
+    Stdout,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OutputConfig {
+    pub mode: OutputMode,
+    pub restore_clipboard: bool,
+    pub restore_delay_ms: u64,
+    pub abort_on_app_switch: bool,
+}
+
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            mode: OutputMode::Paste,
+            restore_clipboard: true,
+            restore_delay_ms: 350,
+            abort_on_app_switch: true,
+        }
+    }
+}
+
+impl Config {
+    pub fn load() -> Result<Self> {
+        Ok(ConfigFile::open(&paths::config_file())?.config)
+    }
+
+    /// Looks up a dotted key in the effective config. `Ok(None)` is a known key without a value.
+    pub fn get(&self, key: &str) -> Result<Option<toml::Value>> {
+        let root = toml::Value::try_from(self)?;
+        let found = key
+            .split('.')
+            .try_fold(&root, |value, part| value.get(part));
+        match found {
+            Some(value) => Ok(Some(value.clone())),
+            None if OPTIONAL_KEYS.contains(&key) => Ok(None),
+            None => bail!("unknown config key `{key}` (see `rwasr config show`)"),
+        }
+    }
+
+    /// Effective config as TOML with secrets masked.
+    pub fn to_masked_toml(&self) -> Result<String> {
+        let mut shown = self.clone();
+        for secret in [&mut shown.asr.cloud.api_key, &mut shown.polish.api_key]
+            .into_iter()
+            .flatten()
+        {
+            secret.0 = mask(&secret.0);
+        }
+        Ok(toml::to_string_pretty(&shown)?)
+    }
+}
+
+/// The config file as the user wrote it, next to its parsed meaning. Edits keep comments, and a
+/// change that would make the file invalid is refused.
+pub struct ConfigFile {
+    doc: DocumentMut,
+    pub config: Config,
+}
+
+impl ConfigFile {
+    pub fn open(path: &Path) -> Result<Self> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+        };
+        Self::parse(&text).with_context(|| format!("invalid config {}", path.display()))
+    }
+
+    pub fn parse(text: &str) -> Result<Self> {
+        Ok(Self {
+            config: toml::from_str(text)?,
+            doc: text.parse()?,
+        })
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        paths::write_atomic(path, self.doc.to_string().as_bytes())
+    }
+
+    /// Sets a dotted key from command-line text. The text is read as a TOML value where that fits
+    /// the key's type, else as a plain string, else as a comma-separated list.
+    pub fn set(&mut self, key: &str, text: &str) -> Result<()> {
+        let list: toml_edit::Array = text
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        let candidates = [
+            text.parse::<toml_edit::Value>().ok(),
+            Some(text.into()),
+            Some(list.into()),
+        ];
+        let mut first_error = None;
+        for value in candidates.into_iter().flatten() {
+            match self.with_value(key, value) {
+                Ok(updated) => {
+                    *self = updated;
+                    return Ok(());
+                }
+                Err(e) => first_error = first_error.or(Some(e)),
+            }
+        }
+        Err(first_error.expect("the string candidate is always tried"))
+            .with_context(|| format!("cannot set `{key}`"))
+    }
+
+    fn with_value(&self, key: &str, mut value: toml_edit::Value) -> Result<Self> {
+        let mut doc = self.doc.clone();
+        let (parents, leaf) = split_key(key)?;
+        let mut table = doc.as_table_mut() as &mut dyn toml_edit::TableLike;
+        for part in parents {
+            table = table
+                .entry(part)
+                .or_insert_with(|| {
+                    let mut t = toml_edit::Table::new();
+                    t.set_implicit(true);
+                    t.into()
+                })
+                .as_table_like_mut()
+                .with_context(|| format!("`{part}` is not a section"))?;
+        }
+        match table.get_mut(leaf).and_then(|item| item.as_value_mut()) {
+            Some(existing) => {
+                *value.decor_mut() = existing.decor().clone();
+                *existing = value;
+            }
+            None => {
+                table.insert(leaf, toml_edit::Item::Value(value));
+            }
+        }
+        Self::parse(&doc.to_string())
+    }
+
+    /// Removes a dotted key. Returns whether the file contained it.
+    pub fn unset(&mut self, key: &str) -> Result<bool> {
+        self.config.get(key)?;
+        let (parents, leaf) = split_key(key)?;
+        let mut doc = self.doc.clone();
+        let mut table = doc.as_table_mut() as &mut dyn toml_edit::TableLike;
+        for part in parents {
+            match table.get_mut(part).and_then(|i| i.as_table_like_mut()) {
+                Some(next) => table = next,
+                None => return Ok(false),
+            }
+        }
+        let removed = table.remove(leaf).is_some();
+        *self = Self::parse(&doc.to_string())?;
+        Ok(removed)
+    }
+}
+
+fn split_key(key: &str) -> Result<(Vec<&str>, &str)> {
+    let mut parts: Vec<&str> = key.split('.').collect();
+    let leaf = parts.pop().unwrap_or_default();
+    if leaf.is_empty() || parts.iter().any(|p| p.is_empty()) {
+        bail!("malformed config key `{key}`");
+    }
+    Ok((parts, leaf))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_file_gives_documented_defaults() {
+        let c = ConfigFile::parse("").unwrap().config;
+        assert_eq!(c.asr.engine, EngineKind::TinyAsr);
+        assert_eq!(c.asr.tinyasr.model, "zh");
+        assert_eq!((c.asr.tinyasr.threads, c.asr.tinyasr.beam), (4, 4));
+        assert_eq!(c.audio.duck_percent, 99);
+        assert_eq!(c.hotkey.hold_threshold_ms, 400);
+        assert_eq!(c.output.restore_delay_ms, 350);
+        assert!(!c.polish.enabled);
+    }
+
+    #[test]
+    fn set_save_and_load_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested/config.toml");
+        let mut f = ConfigFile::open(&path).unwrap();
+        f.set("polish.enabled", "true").unwrap();
+        f.set("asr.engine", "qwen3-asr").unwrap();
+        f.set("polish.preset", "translate-en").unwrap();
+        f.set("polish.glossary", "Tokio, TinyASR").unwrap();
+        f.set("asr.cloud.model", "1.5").unwrap();
+        f.save(&path).unwrap();
+
+        let c = ConfigFile::open(&path).unwrap().config;
+        assert!(c.polish.enabled);
+        assert_eq!(c.asr.engine, EngineKind::Qwen3Asr);
+        assert_eq!(c.polish.preset, PolishPreset::TranslateEn);
+        assert_eq!(c.polish.glossary, ["Tokio", "TinyASR"]);
+        assert_eq!(c.asr.cloud.model, "1.5");
+
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn saving_keeps_a_symlinked_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles.toml");
+        let link = dir.path().join("config.toml");
+        std::fs::write(&real, "").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let mut f = ConfigFile::open(&link).unwrap();
+        f.set("audio.cue_sounds", "false").unwrap();
+        f.save(&link).unwrap();
+        assert!(link.is_symlink());
+        assert!(!ConfigFile::open(&real).unwrap().config.audio.cue_sounds);
+    }
+
+    #[test]
+    fn edits_keep_comments() {
+        let mut f = ConfigFile::parse("# mine\n[polish]\nenabled = false # later\n").unwrap();
+        f.set("polish.enabled", "true").unwrap();
+        assert_eq!(
+            f.doc.to_string(),
+            "# mine\n[polish]\nenabled = true # later\n"
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_keys_and_wrong_types() {
+        let mut f = ConfigFile::parse("").unwrap();
+        for (key, value) in [
+            ("polish.nope", "1"),
+            ("nope", "1"),
+            ("polish.enabled", "maybe"),
+            ("asr.engine", "whisper"),
+            ("polish..enabled", "true"),
+            ("polish", "true"),
+        ] {
+            assert!(f.set(key, value).is_err(), "{key}={value}");
+        }
+        assert_eq!(f.config, Config::default());
+        assert!(f.config.get("polish.nope").is_err());
+        assert!(f.unset("polish.nope").is_err());
+    }
+
+    #[test]
+    fn get_reads_nested_and_optional_keys() {
+        let c = Config::default();
+        assert_eq!(c.get("asr.tinyasr.beam").unwrap(), Some(4.into()));
+        assert_eq!(c.get("polish.api_key").unwrap(), None);
+    }
+
+    #[test]
+    fn unset_restores_the_default() {
+        let mut f = ConfigFile::parse("[audio]\nduck_percent = 40\n").unwrap();
+        assert!(f.unset("audio.duck_percent").unwrap());
+        assert_eq!(f.config.audio.duck_percent, 99);
+        assert!(!f.unset("audio.duck_percent").unwrap());
+    }
+
+    #[test]
+    fn duck_percent_is_clamped() {
+        let mut f = ConfigFile::parse("").unwrap();
+        f.set("audio.duck_percent", "250").unwrap();
+        assert_eq!(f.config.audio.duck_percent, 100);
+        f.set("audio.duck_percent", "-3").unwrap();
+        assert_eq!(f.config.audio.duck_percent, 0);
+    }
+
+    #[test]
+    fn secrets_are_masked_everywhere() {
+        let key = "sk-abcdefghijklmnop";
+        let mut f = ConfigFile::parse("").unwrap();
+        f.set("polish.api_key", key).unwrap();
+        f.set("asr.cloud.api_key", "short").unwrap();
+        let shown = f.config.to_masked_toml().unwrap();
+        assert!(shown.contains("sk-****mnop"), "{shown}");
+        assert!(!shown.contains(key) && !shown.contains("short"));
+        let debug = format!("{:?}", f.config);
+        assert!(!debug.contains(key) && !debug.contains("short"));
+    }
+}
