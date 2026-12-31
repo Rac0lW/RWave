@@ -97,7 +97,10 @@ fn ask_api(file: &mut ConfigFile, section: &str, spec: &SecretSpec) -> Result<()
             .interact_text()?;
         file.set(&key, &answer)?;
     }
-    let env = format!("Environment variable ({} or {})", spec.env[0], spec.env[1]);
+    let env = format!(
+        "Environment variable ({} or {})",
+        spec.env, spec.fallback_env
+    );
     let options = [
         "macOS Keychain",
         "Config file (plain text)",

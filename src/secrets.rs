@@ -8,16 +8,19 @@ const SERVICE: &str = "rwasr";
 /// Where a credential may come from: the config key doubles as the Keychain account name.
 pub struct SecretSpec {
     pub key: &'static str,
-    pub env: [&'static str; 2],
+    pub env: &'static str,
+    pub fallback_env: &'static str,
 }
 
 pub const CLOUD_ASR: SecretSpec = SecretSpec {
     key: "asr.cloud.api_key",
-    env: ["RWASR_ASR_API_KEY", "OPENAI_API_KEY"],
+    env: "RWASR_ASR_API_KEY",
+    fallback_env: "OPENAI_API_KEY",
 };
 pub const POLISH: SecretSpec = SecretSpec {
     key: "polish.api_key",
-    env: ["RWASR_POLISH_API_KEY", "OPENAI_API_KEY"],
+    env: "RWASR_POLISH_API_KEY",
+    fallback_env: "OPENAI_API_KEY",
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -52,16 +55,19 @@ fn resolve_with(
     env: impl Fn(&str) -> Option<String>,
     keychain: impl Fn(&str) -> Option<String>,
 ) -> Option<(Secret, Source)> {
-    let from_env = spec
-        .env
-        .iter()
-        .filter_map(|name| Some((env(name)?, Source::Env(name))));
+    let from_specific_env =
+        std::iter::once_with(|| Some((env(spec.env)?, Source::Env(spec.env)))).flatten();
     let from_keychain =
         std::iter::once_with(|| Some((keychain(spec.key)?, Source::Keychain))).flatten();
     let from_config = configured.map(|s| (s.0.clone(), Source::ConfigFile));
-    from_env
+    let from_fallback_env = std::iter::once_with(|| {
+        Some((env(spec.fallback_env)?, Source::Env(spec.fallback_env)))
+    })
+    .flatten();
+    from_specific_env
         .chain(from_keychain)
         .chain(from_config)
+        .chain(from_fallback_env)
         .map(|(value, source)| (value.trim().to_owned(), source))
         .find(|(value, _)| !value.is_empty())
         .map(|(value, source)| (Secret(value), source))
@@ -139,7 +145,7 @@ mod tests {
     }
 
     #[test]
-    fn precedence_is_env_then_keychain_then_file() {
+    fn precedence_is_specific_env_then_keychain_then_file_then_fallback_env() {
         let env = [
             ("OPENAI_API_KEY", "general"),
             ("RWASR_POLISH_API_KEY", "own"),
@@ -150,15 +156,15 @@ mod tests {
         );
         assert_eq!(
             pick(&env[..1], Some("kc"), Some("file")),
-            Some(("general".into(), Source::Env("OPENAI_API_KEY")))
-        );
-        assert_eq!(
-            pick(&[], Some("kc"), Some("file")),
             Some(("kc".into(), Source::Keychain))
         );
         assert_eq!(
-            pick(&[], None, Some("file")),
+            pick(&env[..1], None, Some("file")),
             Some(("file".into(), Source::ConfigFile))
+        );
+        assert_eq!(
+            pick(&env[..1], None, None),
+            Some(("general".into(), Source::Env("OPENAI_API_KEY")))
         );
         assert_eq!(pick(&[], None, None), None);
     }

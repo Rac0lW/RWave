@@ -46,7 +46,7 @@ macOS grants permissions to the terminal app that runs `rwasr`: Microphone for r
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` are honored.
 
-API keys are looked up in this order: `RWASR_ASR_API_KEY` or `RWASR_POLISH_API_KEY`, then `OPENAI_API_KEY`, then the Keychain, then the config file. If `OPENAI_API_KEY` is set and `base_url` points to another provider, that provider receives the key unless the specific variable is set too.
+API keys are looked up in this order: `RWASR_ASR_API_KEY` / `RWASR_POLISH_API_KEY`, then the macOS Keychain, then `config.toml`, and finally `OPENAI_API_KEY` as a fallback. Explicit `rwasr` credentials always take precedence over a global `OPENAI_API_KEY`.
 
 ## Limits
 
