@@ -66,8 +66,8 @@ impl Bundle {
 pub static SENSEVOICE: Bundle = Bundle {
     id: "sensevoice-small",
     engine: EngineKind::SenseVoice,
-    mb: 166,
-    archive: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
+    mb: 163,
+    archive: "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17",
     files: &["model.int8.onnx", "tokens.txt"],
 };
 

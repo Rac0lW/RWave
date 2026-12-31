@@ -321,7 +321,7 @@ mod tests {
         check_live(
             &mut engine,
             "for the boy and presented him with",
-            "早上九点至下午五点",
+            "开放时间",
         );
     }
 

@@ -278,7 +278,7 @@ mod tests {
         let direct = url_through(None, &SENSEVOICE).unwrap();
         assert_eq!(
             direct,
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2"
         );
         assert_eq!(
             url_through(Some("https://mirror.example/"), &SENSEVOICE).unwrap(),

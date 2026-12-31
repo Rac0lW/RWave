@@ -35,7 +35,7 @@ rwasr config set --keychain polish.api_key
 | `asr.engine` | Model | Download | Languages |
 | --- | --- | --- | --- |
 | `tinyasr` (default) | `zh`, `en-es-it-pt`, … | 30-40 MB each | see `rwasr model list` |
-| `sensevoice` | `sensevoice-small` | 166 MB | Chinese, Cantonese, English, Japanese, Korean |
+| `sensevoice` | `sensevoice-small` | 163 MB | Chinese, Cantonese, English, Japanese, Korean |
 | `qwen3-asr` | `qwen3-asr-0.6b` | 879 MB | many, always detected automatically |
 | `cloud` | any OpenAI-compatible API | - | depends on the service |
 
@@ -44,9 +44,7 @@ rwasr model pull sensevoice-small
 rwasr model use sensevoice-small    # also sets asr.engine
 ```
 
-The `sensevoice-small` download is the sherpa-onnx export of 2025-09-09, which is fine-tuned for Cantonese. It writes no punctuation, reports every language as `yue`, and makes more mistakes in English. For the original SenseVoice-Small, unpack `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2` from the [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) and point `asr.sensevoice.model_dir` at it.
-
-Both sherpa-onnx models come from GitHub. `RWASR_GITHUB_MIRROR` (or `GITHUB_PROXY`) is put in front of the download URL, as in `https://mirror.example/https://github.com/…`.
+`sensevoice-small` uses the official multilingual int8 export (`2024-07-17`) with punctuation, ITN, and automatic language detection across zh/en/ja/ko/yue. Both sherpa-onnx models come from GitHub; set `RWASR_GITHUB_MIRROR` (or `GITHUB_PROXY`) to prepend a mirror prefix such as `https://mirror.example/https://github.com/…`.
 
 Optional settings and their defaults:
 
