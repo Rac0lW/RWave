@@ -144,10 +144,10 @@ pub fn run(args: ListenArgs) -> Result<()> {
     let unfinished = pending.clone();
     let output = config.output.clone();
     let history = Recorder::new(&config, HistorySource::Listen);
-    let cues = config.audio.cue_sounds;
+    let audio = config.audio.clone();
     let worker = std::thread::Builder::new()
         .name("transcribe".into())
-        .spawn(move || work(pipeline, &history, queue, &unfinished, &output, cues))?;
+        .spawn(move || work(pipeline, &history, queue, &unfinished, &output, &audio))?;
 
     // Declared after the lock, so the socket is gone before another instance can take over.
     let _socket = ipc::serve(&ipc::socket_path(), move |command| ask(&events, command))
@@ -212,14 +212,12 @@ fn work(
     queue: mpsc::Receiver<Job>,
     unfinished: &AtomicUsize,
     output: &OutputConfig,
-    cues: bool,
+    audio: &AudioConfig,
 ) {
     for job in queue {
         if let Err(e) = handle(&mut pipeline, history, job, output) {
             tracing::error!("dictation failed: {e:#}");
-            if cues {
-                cue::play(Cue::Cancel);
-            }
+            cue::play_configured(Cue::Cancel, audio);
         }
         unfinished.fetch_sub(1, Ordering::SeqCst);
     }
@@ -340,6 +338,7 @@ mod tests {
                 input_device: "rwasr-test-no-such-device".into(),
                 duck_percent: 0,
                 cue_sounds: false,
+                ..AudioConfig::default()
             },
             engine: EngineKind::SenseVoice,
             machine: Machine::new(&HotkeyConfig::default()),

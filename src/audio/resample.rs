@@ -5,17 +5,16 @@ use rubato::{Fft, FixedSync, Resampler};
 
 /// Resamples a whole mono clip to 16 kHz.
 pub fn to_16k(audio: Vec<f32>, rate: u32) -> Result<Vec<f32>> {
-    if rate == SAMPLE_RATE || audio.is_empty() {
+    convert(audio, rate, SAMPLE_RATE)
+}
+
+/// Resamples a whole mono clip.
+pub fn convert(audio: Vec<f32>, from: u32, to: u32) -> Result<Vec<f32>> {
+    if from == to || audio.is_empty() {
         return Ok(audio);
     }
-    let mut resampler = Fft::<f32>::new(
-        rate as usize,
-        SAMPLE_RATE as usize,
-        1024,
-        1,
-        FixedSync::Input,
-    )
-    .with_context(|| format!("cannot resample from {rate} Hz"))?;
+    let mut resampler = Fft::<f32>::new(from as usize, to as usize, 1024, 1, FixedSync::Input)
+        .with_context(|| format!("cannot resample from {from} Hz to {to} Hz"))?;
     let frames = audio.len();
     let input = InterleavedSlice::new(&audio, 1, frames)?;
     let output = resampler.process_all(&input, frames, None)?;

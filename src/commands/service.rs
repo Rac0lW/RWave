@@ -1,8 +1,9 @@
 use super::{permissions, sign, status};
-use crate::cli::ServiceCommand;
+use crate::cli::{AutostartAction, ServiceCommand};
 use crate::ipc;
 use crate::secrets;
 use crate::service::{self, Definition, LABEL, Service};
+use crate::theme::Theme;
 use anyhow::{Context, Result, bail};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ pub fn run(command: ServiceCommand) -> Result<()> {
         ServiceCommand::Install {
             bin,
             no_start,
+            no_autostart,
             sign,
             no_sign,
         } => {
@@ -25,7 +27,7 @@ pub fn run(command: ServiceCommand) -> Result<()> {
             if !no_sign {
                 sign::before_install(&bin, sign)?;
             }
-            install(&service, bin, no_start)
+            install(&service, bin, !no_start, !no_autostart)
         }
         ServiceCommand::Uninstall => {
             if service.uninstall()? {
@@ -43,7 +45,11 @@ pub fn run(command: ServiceCommand) -> Result<()> {
         }
         ServiceCommand::Stop => {
             if service.stop()? {
-                eprintln!("stopped; it starts again at the next login");
+                let next = match service.autostart()? {
+                    Some(true) => "at the next login",
+                    _ => "with `rwasr service start`",
+                };
+                eprintln!("stopped; it starts again {next}");
             } else {
                 eprintln!("the service is not loaded");
             }
@@ -55,18 +61,60 @@ pub fn run(command: ServiceCommand) -> Result<()> {
             eprintln!("restarted");
             Ok(())
         }
+        ServiceCommand::Autostart { action } => autostart(&service, action),
         ServiceCommand::Status => {
             status::run(false)?;
-            println!("plist:    {}", service.plist().display());
+            let theme = Theme::stdout();
+            print_autostart(&service, theme)?;
+            println!(
+                "{}     {}",
+                theme.secondary("plist:"),
+                theme.muted(service.plist().display())
+            );
             Ok(())
         }
         ServiceCommand::Logs { lines, follow } => logs(lines, follow),
     }
 }
 
-fn install(service: &Service, bin: PathBuf, no_start: bool) -> Result<()> {
-    service.write(&Definition::new(bin))?;
+fn autostart(service: &Service, action: AutostartAction) -> Result<()> {
+    let on = match action {
+        AutostartAction::On => true,
+        AutostartAction::Off => false,
+        AutostartAction::Status => return print_autostart(service, Theme::stdout()),
+    };
+    let state = if on { "on" } else { "off" };
+    if service.set_autostart(on)? {
+        eprintln!("autostart is now {state}");
+    } else {
+        eprintln!("autostart is already {state}");
+    }
+    Ok(())
+}
+
+fn print_autostart(service: &Service, theme: Theme) -> Result<()> {
+    let label = theme.secondary("autostart:");
+    match service.autostart()? {
+        Some(true) => println!("{label} {}", theme.focus("on")),
+        Some(false) => println!("{label} {}", theme.muted("off")),
+        None => println!("{label} {}", theme.muted("off (not installed)")),
+    }
+    Ok(())
+}
+
+pub fn install(service: &Service, bin: PathBuf, start: bool, autostart: bool) -> Result<()> {
+    let mut definition = Definition::new(bin);
+    definition.run_at_load = autostart;
+    service.write(&definition)?;
     eprintln!("wrote {}", service.plist().display());
+    eprintln!(
+        "autostart: {}",
+        if autostart {
+            "on, it starts at every login"
+        } else {
+            "off, it starts with `rwasr service start`"
+        }
+    );
     let keys = [&secrets::CLOUD_ASR, &secrets::POLISH];
     let from_env = keys
         .iter()
@@ -77,9 +125,10 @@ fn install(service: &Service, bin: PathBuf, no_start: bool) -> Result<()> {
             "API keys in environment variables do not reach the service; store them with `rwasr config set --keychain`.\n"
         );
     }
-    if no_start {
+    if !start {
+        let next = if autostart { ", or the next login" } else { "" };
         eprintln!(
-            "not started; it asks for its permissions at the first start: `rwasr permissions --for-service`, or the next login"
+            "not started; it asks for its permissions at the first start: `rwasr permissions --for-service`{next}"
         );
         return Ok(());
     }

@@ -6,7 +6,7 @@ macOS-first, CLI-first voice dictation & speech-to-text tool written in Rust.
 - **Cloud ASR**: OpenAI-compatible `/v1/audio/transcriptions`
 - **Optional LLM Polish**: OpenAI-compatible `/v1/chat/completions`
 - **Global Hotkey**: Option key hybrid mode (tap to toggle, hold >400ms push-to-talk)
-- **Audio UX**: 99% system output ducking with crash-safe recovery + start/stop sound cues
+- **Audio UX**: 99% system output ducking with crash-safe recovery + start/stop sound cues: a built-in chime, any macOS system sound or your own audio file
 - **Service Mode**: foreground `rwasr listen` or a macOS `LaunchAgent` in the background, both controlled with `rwasr toggle` and `rwasr status`
 - **History**: every dictation is kept locally, searchable and exportable
 
@@ -16,7 +16,7 @@ Needs macOS on Apple Silicon and a current stable Rust toolchain. The build down
 
 ```sh
 cargo install --path .
-rwasr init                # engine, model download, API keys, hotkey
+rwasr init                # engine, model, hotkey; then optional polish, sounds, login start
 rwasr permissions         # ask macOS for what is missing
 rwasr doctor              # permissions, devices, models
 rwasr listen              # tap right Option to start/stop, or hold it to talk
@@ -69,17 +69,41 @@ provider = "cpu"
 
 `cargo install --path . --no-default-features` builds without sherpa-onnx, leaving `tinyasr` and `cloud`.
 
+## Sounds
+
+```sh
+rwasr cue list                      # default, none, and the macOS system sounds
+rwasr cue test Pop                  # or start, stop, cancel, or an audio file
+rwasr cue set start Pop
+rwasr cue set stop ~/Sounds/done.wav
+rwasr cue set cancel none
+```
+
+```toml
+[audio]
+cue_sounds = true       # false turns all cues off
+start_cue = "default"
+stop_cue = "default"
+cancel_cue = "default"  # also plays when a dictation fails
+cue_volume = 1.0        # 0.0 to 2.0
+```
+
+Audio files can be WAV, AIFF, MP3, M4A, FLAC or OGG Vorbis. A file that is missing or unreadable is replaced by the default cue. Recording starts only after the start cue has ended, so a short sound such as `Pop` works best there. Silence at the end of a sound is skipped, and sounds are cut off after 3 seconds.
+
 ## Background service
 
 ```sh
 rwasr service install               # start now and at every login
 rwasr service status
+rwasr service autostart off         # do not start at login; or on, status
 rwasr service restart               # after changing the config
 rwasr service logs -f
 rwasr service uninstall
 ```
 
 `install` writes `~/Library/LaunchAgents/io.rwasr.agent.plist` for the current executable, or the one given with `--bin`. It copies `PATH`, `HOME`, `XDG_*` and `HF_ENDPOINT` into it. API keys from environment variables are not copied, so keep them in the Keychain.
+
+Login start is on by default. `rwasr service install --no-autostart` installs without it, and a later `install` without that flag turns it on again. `autostart` changes only this setting of the installed LaunchAgent and reloads it if it is loaded.
 
 The service needs its own macOS permissions, separate from the terminal's. `install` restarts the service, which asks for them itself, then opens the System Settings panes for those still missing and shows the binary in Finder. After an update, sign and restart in one step:
 
@@ -142,6 +166,12 @@ max_entries = 10000     # the oldest are dropped; 0 keeps everything
 
 The file is plain text that only your user can read. Turn it off with `rwasr config set history.enabled false`.
 
+## Colors
+
+On a terminal, shades of blue rank what is shown: bright for required steps, the active choice and the next command, medium for names and values you have changed, soft for hints, and dim for defaults. `rwasr config show` marks unchanged values with `# default`.
+
+Piped output has no colors. `NO_COLOR=1` or `CLICOLOR=0` turns them off on a terminal too.
+
 ## Files
 
 | Path | Content |
@@ -169,3 +199,7 @@ cargo test -- --include-ignored     # also those that need a desktop session, au
 cargo clippy --all-targets -- -D warnings
 cargo check --no-default-features   # without sherpa-onnx
 ```
+
+## License
+
+[MIT](LICENSE)

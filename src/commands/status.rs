@@ -1,5 +1,6 @@
 use crate::ipc::{self, Command};
 use crate::service::Service;
+use crate::theme::Theme;
 use anyhow::Result;
 use serde_json::json;
 
@@ -20,11 +21,18 @@ pub fn run(json: bool) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
-    match daemon {
-        Ok(Some(reply)) => println!("daemon:   {reply}"),
-        Ok(None) => println!("daemon:   not running"),
-        Err(e) => println!("daemon:   {e:#}"),
-    }
-    println!("service:  {service}");
+    let theme = Theme::stdout();
+    let daemon = match daemon {
+        Ok(Some(reply)) => theme.focus(reply.to_string()),
+        Ok(None) => theme.muted("not running".into()),
+        Err(e) => theme.err(format!("{e:#}")),
+    };
+    println!("{}    {daemon}", theme.secondary("daemon:"));
+    let state = service.to_string();
+    let state = match service.job {
+        Some(_) => theme.primary(state),
+        None => theme.muted(state),
+    };
+    println!("{}   {state}", theme.secondary("service:"));
     Ok(())
 }

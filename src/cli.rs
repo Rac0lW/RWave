@@ -1,12 +1,14 @@
+use crate::audio::cue::Cue;
 use crate::codesign;
 use crate::config::EngineKind;
 use crate::history::Date;
+use crate::theme;
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 /// macOS-first, CLI-first voice dictation.
 #[derive(Parser)]
-#[command(name = "rwasr", version, about)]
+#[command(name = "rwasr", version, about, styles = theme::HELP)]
 pub struct Cli {
     /// More log output on stderr (-v debug, -vv trace). RWASR_LOG overrides it.
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
@@ -25,6 +27,9 @@ pub enum Command {
     /// Download and manage local models
     #[command(subcommand)]
     Model(ModelCommand),
+    /// List, try and choose the sounds for start, stop and cancel
+    #[command(subcommand)]
+    Cue(CueCommand),
     /// Transcribe an audio file (WAV, MP3, M4A, FLAC, OGG Vorbis)
     Transcribe(TranscribeArgs),
     /// Record once from the microphone and print the transcript
@@ -116,6 +121,33 @@ pub enum ModelCommand {
     Dir,
 }
 
+#[derive(Subcommand)]
+pub enum CueCommand {
+    /// List the available sounds and which cues use them
+    List,
+    /// Play a sound; without one, the start and stop cues
+    Test {
+        /// `start`, `stop` or `cancel` for the configured cue, else as for `cue set`
+        spec: Option<String>,
+    },
+    /// Choose the sound of a cue
+    Set {
+        cue: Cue,
+        /// `default`, `none`, a macOS system sound such as `Pop`, or an audio file
+        spec: String,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum AutostartAction {
+    /// Start the service at every login
+    On,
+    /// Only start it with `rwasr service start`
+    Off,
+    /// Show the current setting
+    Status,
+}
+
 #[derive(Args)]
 #[group(multiple = false)]
 pub struct ToggleArgs {
@@ -132,14 +164,17 @@ pub struct ToggleArgs {
 
 #[derive(Subcommand)]
 pub enum ServiceCommand {
-    /// Install the LaunchAgent and start it now and at every login
+    /// Install the LaunchAgent, and start it now and at every login
     Install {
         /// Executable to run instead of this one
         #[arg(long)]
         bin: Option<PathBuf>,
-        /// Only write the LaunchAgent; it starts at the next login
+        /// Only write the LaunchAgent, without starting it now
         #[arg(long)]
         no_start: bool,
+        /// Do not start the service at login
+        #[arg(long)]
+        no_autostart: bool,
         /// Sign the executable first, creating the local certificate if needed
         #[arg(long)]
         sign: bool,
@@ -151,8 +186,10 @@ pub enum ServiceCommand {
     Uninstall,
     /// Start the installed service
     Start,
-    /// Stop the service until the next login or `start`
+    /// Stop the service until `start`, or the next login with autostart
     Stop,
+    /// Choose whether the installed service starts at login
+    Autostart { action: AutostartAction },
     /// Stop and start the service, e.g. after a config change
     Restart,
     /// Show the LaunchAgent and the running service

@@ -3,6 +3,7 @@ use crate::cli::{ExportFormat, HistoryCommand, HistoryFilter, HistoryListArgs};
 use crate::history::{Date, Filter, HistoryEntry, Store};
 use crate::paths;
 use crate::platform::macos::paste;
+use crate::theme::Theme;
 use anyhow::{Context, Result, bail};
 use std::fmt::Write as _;
 use std::io::{ErrorKind, IsTerminal, Write as _};
@@ -15,7 +16,7 @@ pub fn run(command: HistoryCommand) -> Result<()> {
     let store = Store::current();
     match command {
         HistoryCommand::List(args) => list(&store, args),
-        HistoryCommand::Show { id } => print(&details(&find(&store, id)?)),
+        HistoryCommand::Show { id } => print(&details(&find(&store, id)?, Theme::stdout())),
         HistoryCommand::Copy { id, raw } => {
             let entry = find(&store, id)?;
             paste::copy(chosen(&entry, raw))?;
@@ -60,10 +61,10 @@ fn list(store: &Store, args: HistoryListArgs) -> Result<()> {
         return Ok(());
     }
     let max = std::io::stdout().is_terminal().then_some(LINE_CHARS);
-    print(&listing(&entries, args.raw, max))
+    print(&listing(&entries, args.raw, max, Theme::stdout()))
 }
 
-fn listing(entries: &[HistoryEntry], raw: bool, max_chars: Option<usize>) -> String {
+fn listing(entries: &[HistoryEntry], raw: bool, max_chars: Option<usize>, theme: Theme) -> String {
     let mut out = String::new();
     for e in entries {
         let words: Vec<_> = chosen(e, raw).split_whitespace().collect();
@@ -77,10 +78,10 @@ fn listing(entries: &[HistoryEntry], raw: bool, max_chars: Option<usize>) -> Str
         let time = e.time().get(..5).unwrap_or_default();
         let _ = writeln!(
             out,
-            "{:>5}  {} {time}  {:<10}  {text}",
-            e.id,
-            e.date(),
-            e.engine.name()
+            "{:>5}  {}  {:<10}  {text}",
+            theme.primary(e.id),
+            theme.muted(format!("{} {time}", e.date())),
+            theme.secondary(e.engine.name())
         );
     }
     out
@@ -102,14 +103,21 @@ fn chosen(entry: &HistoryEntry, raw: bool) -> &str {
     if raw { &entry.raw_text } else { &entry.text }
 }
 
-fn details(e: &HistoryEntry) -> String {
-    let mut out = format!("id:        {}\ntime:      {}\n", e.id, e.timestamp);
-    for (name, value) in metadata(e) {
-        let _ = writeln!(out, "{:<10} {value}", format!("{name}:"));
+fn details(e: &HistoryEntry, theme: Theme) -> String {
+    let mut out = String::new();
+    let head = [
+        ("id", theme.primary(e.id.to_string())),
+        ("time", theme.muted(e.timestamp.clone())),
+    ];
+    let rest = metadata(e)
+        .into_iter()
+        .map(|(name, value)| (name, theme.secondary(value)));
+    for (name, value) in head.into_iter().chain(rest) {
+        let _ = writeln!(out, "{:<10} {value}", theme.muted(format!("{name}:")));
     }
     let _ = write!(out, "\n{}\n", e.text);
     if e.raw_text != e.text {
-        let _ = write!(out, "\nraw:\n{}\n", e.raw_text);
+        let _ = write!(out, "\n{}\n{}\n", theme.muted("raw:"), e.raw_text);
     }
     out
 }
@@ -262,6 +270,8 @@ mod tests {
     use super::*;
     use crate::history::tests::entry;
 
+    const PLAIN: Theme = Theme { enabled: false };
+
     fn sample() -> Vec<HistoryEntry> {
         let mut first = entry("2026-12-30", "say \"hi\", then\nleave");
         first.id = 1;
@@ -336,12 +346,30 @@ mod tests {
     fn listings_have_one_line_per_entry() {
         let mut entries = sample();
         assert_eq!(
-            listing(&entries, false, None),
+            listing(&entries, false, None, PLAIN),
             "    1  2026-12-30 22:25  sensevoice  say \"hi\", then leave\n    2  2026-12-31 22:25  sensevoice  plain\n"
         );
         entries[1].text = "中文字符".into();
-        assert!(listing(&entries[1..], false, Some(2)).ends_with("  中文…\n"));
-        assert!(listing(&entries[1..], false, Some(4)).ends_with("  中文字符\n"));
+        assert!(listing(&entries[1..], false, Some(2), PLAIN).ends_with("  中文…\n"));
+        assert!(listing(&entries[1..], false, Some(4), PLAIN).ends_with("  中文字符\n"));
+    }
+
+    #[test]
+    fn colors_do_not_change_the_text() {
+        let colors = Theme { enabled: true };
+        let entries = sample();
+        let listed = listing(&entries, false, None, colors);
+        assert!(
+            listed.starts_with("\x1b[38;5;33m    1\x1b[0m  "),
+            "{listed:?}"
+        );
+        for (colored, plain) in [
+            (listed, listing(&entries, false, None, PLAIN)),
+            (details(&entries[0], colors), details(&entries[0], PLAIN)),
+        ] {
+            assert_ne!(colored, plain);
+            assert_eq!(console::strip_ansi_codes(&colored), plain);
+        }
     }
 
     #[test]

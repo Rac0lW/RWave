@@ -4,8 +4,9 @@ use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 pub const LABEL: &str = "io.rwasr.agent";
@@ -22,6 +23,8 @@ pub struct Definition {
     pub environment: BTreeMap<String, String>,
     pub stdout: PathBuf,
     pub stderr: PathBuf,
+    /// Whether launchd starts the job as soon as it is loaded, which is at every login.
+    pub run_at_load: bool,
 }
 
 impl Definition {
@@ -32,6 +35,7 @@ impl Definition {
             environment: environment(std::env::vars_os()),
             stdout,
             stderr,
+            run_at_load: true,
         }
     }
 
@@ -39,6 +43,8 @@ impl Definition {
         let program = xml_path(&self.program)?;
         let stdout = xml_path(&self.stdout)?;
         let stderr = xml_path(&self.stderr)?;
+        let run_at_load = self.run_at_load;
+        let wait_for_start = !run_at_load;
         let mut environment = String::new();
         for (name, value) in &self.environment {
             environment += &format!(
@@ -60,9 +66,11 @@ impl Definition {
 		<string>listen</string>
 	</array>
 	<key>RunAtLoad</key>
-	<true/>
+	<{run_at_load}/>
 	<key>KeepAlive</key>
 	<dict>
+		<key>AfterInitialDemand</key>
+		<{wait_for_start}/>
 		<key>SuccessfulExit</key>
 		<false/>
 	</dict>
@@ -78,6 +86,33 @@ impl Definition {
 "#
         ))
     }
+}
+
+/// `SuccessfulExit` alone makes launchd start the job at login whatever `RunAtLoad` says, unless
+/// `AfterInitialDemand` holds it back. So these two keys always change together.
+fn autostart_edits(on: bool) -> [(&'static str, bool); 2] {
+    [("RunAtLoad", on), ("KeepAlive.AfterInitialDemand", !on)]
+}
+
+/// Runs macOS's own property list tool, which also understands hand-edited and binary files.
+fn plutil(args: &[&str], plist: &[u8]) -> Result<Vec<u8>> {
+    let mut child = Command::new("/usr/bin/plutil")
+        .args(args)
+        .args(["-o", "-", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("running plutil")?;
+    let mut stdin = child.stdin.take().context("plutil has no input")?;
+    let written = stdin.write_all(plist);
+    drop(stdin);
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        bail!("plutil {}: {}", args.join(" "), message(&out));
+    }
+    written?;
+    Ok(out.stdout)
 }
 
 /// launchd starts jobs with a bare environment, so the variables that locate files and downloads
@@ -145,6 +180,8 @@ impl Job {
 pub struct Status {
     pub installed: bool,
     pub plist: PathBuf,
+    /// Whether the service starts at login. `None` without a readable plist.
+    pub autostart: Option<bool>,
     /// `None` if launchd does not have the job loaded.
     pub job: Option<Job>,
 }
@@ -201,8 +238,46 @@ impl Service {
         Ok(Status {
             installed: self.plist.is_file(),
             plist: self.plist.clone(),
+            autostart: self.autostart().unwrap_or_else(|e| {
+                tracing::warn!("{e:#}");
+                None
+            }),
             job: self.job()?,
         })
+    }
+
+    /// Reads `RunAtLoad` from the installed plist. `Ok(None)` means there is no plist.
+    pub fn autostart(&self) -> Result<Option<bool>> {
+        if !self.plist.is_file() {
+            return Ok(None);
+        }
+        let read = || -> Result<bool> {
+            let json = plutil(&["-convert", "json"], &std::fs::read(&self.plist)?)?;
+            let plist: serde_json::Value = serde_json::from_slice(&json)?;
+            Ok(plist["RunAtLoad"].as_bool().unwrap_or(false))
+        };
+        read()
+            .map(Some)
+            .with_context(|| format!("reading {}", self.plist.display()))
+    }
+
+    /// Changes only the login behavior of the installed plist. A loaded job is reloaded, and it
+    /// keeps running. Returns whether anything changed.
+    pub fn set_autostart(&self, on: bool) -> Result<bool> {
+        self.require_installed()?;
+        if self.autostart()? == Some(on) {
+            return Ok(false);
+        }
+        let mut plist = std::fs::read(&self.plist)?;
+        for (key, value) in autostart_edits(on) {
+            plist = plutil(&["-replace", key, "-bool", &value.to_string()], &plist)
+                .with_context(|| format!("editing {}", self.plist.display()))?;
+        }
+        paths::write_atomic(&self.plist, &plist)?;
+        if self.job()?.is_some() {
+            self.restart()?;
+        }
+        Ok(true)
     }
 
     pub fn write(&self, definition: &Definition) -> Result<()> {
@@ -230,14 +305,14 @@ impl Service {
         if self.job()?.is_some() {
             return self.checked(&["kickstart", &self.target()]);
         }
-        self.bootstrap()
+        self.load_and_run()
     }
 
     /// Loads the plist anew, so changes to it apply. The old process gets to exit cleanly.
     pub fn restart(&self) -> Result<()> {
         self.require_installed()?;
         self.stop()?;
-        self.bootstrap()
+        self.load_and_run()
     }
 
     /// Unloads the job and waits until it is gone. Returns whether it was loaded.
@@ -263,9 +338,14 @@ impl Service {
         Ok(())
     }
 
-    fn bootstrap(&self) -> Result<()> {
+    fn load_and_run(&self) -> Result<()> {
         let plist = self.plist.to_str().context("plist path is not UTF-8")?;
-        self.checked(&["bootstrap", &self.domain, plist])
+        self.checked(&["bootstrap", &self.domain, plist])?;
+        if self.autostart()? == Some(true) {
+            return Ok(());
+        }
+        // Loading alone does not run it.
+        self.checked(&["kickstart", &self.target()])
     }
 
     fn target(&self) -> String {
@@ -317,6 +397,7 @@ mod tests {
             ]),
             stdout: dir.join("state/service.out.log"),
             stderr: dir.join("state/service.err.log"),
+            run_at_load: true,
         }
     }
 
@@ -353,7 +434,7 @@ esac
     }
 
     /// Reads one value back with Apple's own parser.
-    fn plutil(plist: &Path, key: &str) -> String {
+    fn extract(plist: &Path, key: &str) -> String {
         let out = Command::new("/usr/bin/plutil")
             .args(["-extract", key, "raw", "-o", "-"])
             .arg(plist)
@@ -377,13 +458,98 @@ esac
             ("ProgramArguments.1", "listen"),
             ("RunAtLoad", "true"),
             ("KeepAlive.SuccessfulExit", "false"),
+            ("KeepAlive.AfterInitialDemand", "false"),
             ("StandardOutPath", &format!("{state}/service.out.log")),
             ("StandardErrorPath", &format!("{state}/service.err.log")),
             ("EnvironmentVariables.HOME", "/Users/a&b"),
             ("EnvironmentVariables.PATH", "/usr/bin:/bin"),
         ] {
-            assert_eq!(plutil(service.plist(), key), value, "{key}");
+            assert_eq!(extract(service.plist(), key), value, "{key}");
         }
+    }
+
+    #[test]
+    fn a_new_plist_starts_at_login_only_if_wanted() {
+        assert!(Definition::new("/bin/rwasr".into()).run_at_load);
+        let dir = tempfile::tempdir().unwrap();
+        let service = fake(dir.path());
+        assert_eq!(service.autostart().unwrap(), None);
+        for on in [true, false] {
+            let mut definition = definition(dir.path());
+            definition.run_at_load = on;
+            service.write(&definition).unwrap();
+            for (key, value) in autostart_edits(on) {
+                assert_eq!(extract(service.plist(), key), value.to_string(), "{key}");
+            }
+            assert_eq!(service.autostart().unwrap(), Some(on));
+            assert_eq!(service.status().unwrap().autostart, Some(on));
+        }
+    }
+
+    #[test]
+    fn autostart_changes_nothing_else_and_keeps_the_job_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = fake(dir.path());
+        assert!(service.set_autostart(false).is_err());
+        let mut definition = definition(dir.path());
+        service.write(&definition).unwrap();
+        let edit = Command::new("/usr/bin/plutil")
+            .args(["-insert", "Nice", "-integer", "5"])
+            .arg(service.plist())
+            .status()
+            .unwrap();
+        assert!(edit.success());
+
+        assert!(service.set_autostart(false).unwrap());
+        assert!(!service.set_autostart(false).unwrap());
+        assert_eq!(calls(dir.path()), [""; 0], "it was not loaded");
+        assert_eq!(service.autostart().unwrap(), Some(false));
+        assert_eq!(extract(service.plist(), "Nice"), "5");
+        for (key, value) in [
+            ("ProgramArguments.0", "/opt/R&D <\"tools\">/it's/rwasr"),
+            ("EnvironmentVariables.HOME", "/Users/a&b"),
+            ("KeepAlive.SuccessfulExit", "false"),
+        ] {
+            assert_eq!(extract(service.plist(), key), value, "{key}");
+        }
+
+        let bootstrap = format!("bootstrap gui/1 {}", service.plist().display());
+        let (bootout, kickstart) = (
+            "bootout gui/1/io.rwasr.agent",
+            "kickstart gui/1/io.rwasr.agent",
+        );
+        service.start().unwrap();
+        assert_eq!(calls(dir.path()), [&*bootstrap, kickstart]);
+        assert!(service.set_autostart(true).unwrap());
+        assert_eq!(calls(dir.path()), [bootout, &*bootstrap]);
+        assert!(service.set_autostart(false).unwrap());
+        assert_eq!(calls(dir.path()), [bootout, &*bootstrap, kickstart]);
+
+        definition.run_at_load = true;
+        service.write(&definition).unwrap();
+        assert_eq!(service.autostart().unwrap(), Some(true));
+    }
+
+    #[test]
+    fn plists_from_before_autostart_can_be_switched() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = fake(dir.path());
+        let old = definition(dir.path())
+            .to_plist()
+            .unwrap()
+            .replace("\t\t<key>AfterInitialDemand</key>\n\t\t<false/>\n", "");
+        assert!(!old.contains("AfterInitialDemand"));
+        paths::write_atomic(service.plist(), old.as_bytes()).unwrap();
+        assert_eq!(service.autostart().unwrap(), Some(true));
+        assert!(service.set_autostart(false).unwrap());
+        assert_eq!(
+            extract(service.plist(), "KeepAlive.AfterInitialDemand"),
+            "true"
+        );
+
+        std::fs::write(service.plist(), "garbage").unwrap();
+        assert!(service.set_autostart(true).is_err());
+        assert_eq!(service.status().unwrap().autostart, None);
     }
 
     #[test]

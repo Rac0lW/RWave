@@ -10,27 +10,22 @@ pub struct Recording {
     // Declared first so that an abnormal drop also stops the microphone before restoring volume.
     capture: Capture,
     duck: Option<DuckGuard>,
-    cues: bool,
+    config: AudioConfig,
 }
 
 impl Recording {
     pub fn start(config: &AudioConfig) -> Result<Self> {
-        let cues = config.cue_sounds;
-        if cues {
-            cue::play(Cue::Start);
-        }
+        cue::play_configured(Cue::Start, config);
         let duck = DuckGuard::engage(config.duck_percent);
         match Capture::start(&config.input_device) {
             Ok(capture) => Ok(Self {
                 capture,
                 duck,
-                cues,
+                config: config.clone(),
             }),
             Err(e) => {
                 drop(duck);
-                if cues {
-                    cue::play(Cue::Cancel);
-                }
+                cue::play_configured(Cue::Cancel, config);
                 Err(e)
             }
         }
@@ -47,9 +42,7 @@ impl Recording {
     fn end(self, cue: Cue) -> RawClip {
         let clip = self.capture.finish();
         drop(self.duck);
-        if self.cues {
-            cue::play(cue);
-        }
+        cue::play_configured(cue, &self.config);
         clip
     }
 }

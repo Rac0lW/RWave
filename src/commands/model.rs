@@ -3,6 +3,7 @@ use crate::catalog::{Bundle, Model, PACKS, Pack, SUPPORT_FILES};
 use crate::cli::ModelCommand;
 use crate::config::{Config, ConfigFile};
 use crate::paths;
+use crate::theme::Theme;
 use anyhow::{Context, Result, bail};
 use flate2::read::GzDecoder;
 use indicatif::{ProgressBar, ProgressStyle};
@@ -48,30 +49,38 @@ fn known(name: &str) -> Result<Model> {
 fn list() -> Result<()> {
     let dir = paths::models_dir();
     let config = Config::load()?;
+    let theme = Theme::stdout();
     println!(
-        "  {:<20} {:<10} {:>9}  STATUS",
-        "MODEL", "ENGINE", "DOWNLOAD"
+        "{}",
+        theme.muted(format!(
+            "  {:<20} {:<10} {:>9}  STATUS",
+            "MODEL", "ENGINE", "DOWNLOAD"
+        ))
     );
     for model in Model::all() {
-        let mark = if model.is_selected(&config.asr) {
-            '*'
-        } else {
-            ' '
+        let selected = model.is_selected(&config.asr);
+        let installed = model.installed(&dir);
+        let status = match (installed, asr::built_in(model.engine())) {
+            (true, true) => theme.ok("installed"),
+            (true, false) => theme.warn("installed, but this build lacks the engine"),
+            (false, true) => theme.muted("-"),
+            (false, false) => theme.muted("needs a build with the `sherpa` feature"),
         };
-        let status = match (model.installed(&dir), asr::built_in(model.engine())) {
-            (true, true) => "installed",
-            (true, false) => "installed, but this build lacks the engine",
-            (false, true) => "-",
-            (false, false) => "needs a build with the `sherpa` feature",
+        let id = match (selected, installed) {
+            (true, _) => theme.focus(model.id()),
+            (false, true) => theme.primary(model.id()),
+            (false, false) => theme.muted(model.id()),
         };
         println!(
-            "{mark} {:<20} {:<10} {:>6} MB  {status}",
-            model.id(),
-            model.engine().name(),
-            model.mb()
+            "{} {id:<20} {:<10} {:>6} {}  {status}",
+            theme.focus(if selected { '*' } else { ' ' }),
+            theme.muted(model.engine().name()),
+            theme.secondary(model.mb()),
+            theme.secondary("MB"),
         );
     }
-    println!("\n* = selected. TinyASR model names are the languages they cover.");
+    let legend = "* = selected. TinyASR model names are the languages they cover.";
+    println!("\n{}", theme.secondary(legend));
     Ok(())
 }
 

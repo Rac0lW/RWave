@@ -8,32 +8,44 @@ use crate::platform::macos::audio_output::OutputDevice;
 use crate::platform::macos::permissions::{self, MicrophoneAccess};
 use crate::secrets::{self, SecretSpec};
 use crate::service::Service;
+use crate::theme::Theme;
 use crate::{asr, ipc, paths};
 use anyhow::{Context, Result};
 use std::process::ExitCode;
 use std::time::Duration;
 
-#[derive(Default)]
 struct Report {
     failed: bool,
+    theme: Theme,
 }
 
 impl Report {
     fn ok(&self, name: &str, detail: impl std::fmt::Display) {
-        println!("  ok    {name:<17} {detail}");
+        let t = self.theme;
+        println!(
+            "  {}    {:<17} {}",
+            t.ok("ok"),
+            t.primary(name),
+            t.muted(detail)
+        );
     }
     fn warn(&self, name: &str, detail: impl std::fmt::Display) {
-        println!("  warn  {name:<17} {detail}");
+        let t = self.theme;
+        println!("  {}  {:<17} {detail}", t.warn("warn"), t.focus(name));
     }
     fn fail(&mut self, name: &str, detail: impl std::fmt::Display) {
-        println!("  FAIL  {name:<17} {detail}");
+        let t = self.theme;
+        println!("  {}  {:<17} {detail}", t.err("FAIL"), t.focus(name));
         self.failed = true;
     }
 }
 
 /// Exits non-zero if something rwasr cannot work without is broken.
 pub fn run(check_api: bool) -> Result<ExitCode> {
-    let mut report = Report::default();
+    let mut report = Report {
+        failed: false,
+        theme: Theme::stdout(),
+    };
     let path = paths::config_file();
     let config = match Config::load() {
         Ok(config) if path.exists() => {

@@ -95,6 +95,113 @@ fn history_commands_work_on_the_stored_file() {
     assert_eq!(home.stdout(&["history"]), "");
 }
 
+/// Runs rwasr on a terminal of its own, made by `script`.
+fn on_a_terminal(home: &Home, vars: &[(&str, &str)], args: &[&str]) -> String {
+    let out = home
+        .command("/usr/bin/script")
+        .args(["-q", "/dev/null", env!("CARGO_BIN_EXE_rwasr")])
+        .args(args)
+        .env("TERM", "xterm-256color")
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+const FOR_PEOPLE: [&[&str]; 9] = [
+    &["--help"],
+    &["config", "show"],
+    &["model", "list"],
+    &["cue", "list"],
+    &["doctor"],
+    &["status"],
+    &["service", "status"],
+    &["service", "--help"],
+    &["config", "nope"],
+];
+
+#[test]
+fn colors_appear_only_on_a_terminal_that_wants_them() {
+    let home = Home::new();
+    for args in FOR_PEOPLE {
+        let shown = on_a_terminal(&home, &[], args);
+        assert!(shown.contains("\x1b[38;5;"), "{args:?}: {shown:?}");
+        for var in [("NO_COLOR", "1"), ("CLICOLOR", "0")] {
+            let shown = on_a_terminal(&home, &[var], args);
+            assert!(!shown.trim().is_empty(), "{args:?}");
+            assert!(!shown.contains('\x1b'), "{var:?} {args:?}: {shown:?}");
+        }
+        let piped = home
+            .command(env!("CARGO_BIN_EXE_rwasr"))
+            .args(args)
+            .env("CLICOLOR_FORCE", "1")
+            .output()
+            .unwrap();
+        for stream in [piped.stdout, piped.stderr] {
+            assert!(!stream.contains(&0x1b), "{args:?}");
+        }
+    }
+    for args in [
+        &["config", "get", "audio"][..],
+        &["config", "get", "audio.cue_volume"],
+        &["status", "--json"],
+        &["history", "export"],
+        &["history", "--json"],
+    ] {
+        let shown = on_a_terminal(&home, &[], args);
+        assert!(!shown.trim().is_empty(), "{args:?}");
+        assert!(!shown.contains('\x1b'), "{args:?}: {shown:?}");
+    }
+}
+
+#[test]
+fn cues_are_chosen_and_shown() {
+    let home = Home::new();
+    home.stdout(&["cue", "set", "start", "pop"]);
+    home.stdout(&["cue", "set", "cancel", "OFF"]);
+    let shown: toml::Table = home.stdout(&["config", "show"]).parse().unwrap();
+    assert_eq!(shown["audio"]["start_cue"].as_str(), Some("Pop"));
+    assert_eq!(shown["audio"]["stop_cue"].as_str(), Some("default"));
+    assert_eq!(shown["audio"]["cancel_cue"].as_str(), Some("none"));
+    let list = home.stdout(&["cue", "list"]);
+    let pop = list.lines().find(|l| l.contains("Pop")).unwrap();
+    assert!(pop.starts_with('*') && pop.ends_with("start"), "{list}");
+
+    let refused = home.rwasr(&["cue", "set", "stop", "NoSuchSound"]);
+    assert!(!refused.status.success());
+    let error = String::from_utf8(refused.stderr).unwrap();
+    assert!(error.contains("rwasr cue list"), "{error}");
+    let garbage = home.path().join("garbage.wav");
+    std::fs::write(&garbage, "not audio").unwrap();
+    let refused = home.rwasr(&["cue", "set", "stop", garbage.to_str().unwrap()]);
+    assert!(!refused.status.success());
+    assert_eq!(
+        home.stdout(&["config", "get", "audio.stop_cue"]),
+        "default\n"
+    );
+}
+
+/// Only with `--no-start` and an unloaded service: launchd is shared with the user's session.
+#[test]
+fn autostart_is_on_by_default_and_optional() {
+    let home = Home::new();
+    let install = |flags: &[&str]| {
+        let base = ["service", "install", "--no-start", "--no-sign"];
+        home.stdout(&[&base, flags].concat());
+        home.stdout(&["service", "autostart", "status"])
+    };
+    let before = home.stdout(&["service", "autostart", "status"]);
+    assert_eq!(before, "autostart: off (not installed)\n");
+    assert!(!home.rwasr(&["service", "autostart", "on"]).status.success());
+    assert_eq!(install(&[]), "autostart: on\n");
+    assert_eq!(install(&["--no-autostart"]), "autostart: off\n");
+    let status = home.stdout(&["service", "status"]);
+    assert!(status.contains("autostart: off\n"), "{status}");
+    let json: serde_json::Value =
+        serde_json::from_str(&home.stdout(&["status", "--json"])).unwrap();
+    assert_eq!(json["service"]["autostart"], false);
+}
+
 #[test]
 fn sign_creates_the_certificate_once_and_install_uses_it() {
     let home = Home::new();

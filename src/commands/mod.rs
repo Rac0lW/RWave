@@ -1,4 +1,5 @@
 mod config;
+mod cue;
 mod doctor;
 mod history;
 mod init;
@@ -16,6 +17,7 @@ use crate::asr::SAMPLE_RATE;
 use crate::audio::capture::RawClip;
 use crate::cli::{Command, HistoryCommand};
 use crate::platform::macos::permissions::{MicrophoneAccess, microphone_access};
+use crate::theme;
 use anyhow::{Result, bail};
 use std::process::ExitCode;
 
@@ -24,6 +26,7 @@ pub fn run(command: Command) -> Result<ExitCode> {
         Command::Init => init::run()?,
         Command::Config(command) => config::run(command)?,
         Command::Model(command) => model::run(command)?,
+        Command::Cue(command) => cue::run(command)?,
         Command::Transcribe(args) => transcribe::run(args)?,
         Command::Record(args) => return record::run(args),
         Command::Listen(args) => listen::run(args)?,
@@ -41,7 +44,7 @@ pub fn run(command: Command) -> Result<ExitCode> {
 }
 
 fn confirm(prompt: &str, default: bool) -> Result<bool> {
-    Ok(dialoguer::Confirm::new()
+    Ok(dialoguer::Confirm::with_theme(&theme::prompts())
         .with_prompt(prompt)
         .default(default)
         .interact()?)

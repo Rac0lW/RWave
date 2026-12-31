@@ -1,6 +1,7 @@
+use crate::theme::Theme;
 use crate::{catalog, paths};
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use toml_edit::DocumentMut;
@@ -284,10 +285,35 @@ pub struct AudioConfig {
     #[serde(deserialize_with = "clamped_percent")]
     pub duck_percent: u8,
     pub cue_sounds: bool,
+    /// `default`, `none`, the name of a macOS system sound or an audio file.
+    pub start_cue: String,
+    pub stop_cue: String,
+    pub cancel_cue: String,
+    #[serde(
+        deserialize_with = "clamped_volume",
+        serialize_with = "shortest_decimal"
+    )]
+    pub cue_volume: f32,
 }
+
+pub const MAX_CUE_VOLUME: f32 = 2.0;
 
 fn clamped_percent<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
     Ok(i64::deserialize(d)?.clamp(0, 100) as u8)
+}
+
+fn clamped_volume<'de, D: Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    let volume = f32::deserialize(d)?;
+    if volume.is_nan() {
+        return Err(serde::de::Error::custom("the volume must be a number"));
+    }
+    Ok(volume.clamp(0.0, MAX_CUE_VOLUME))
+}
+
+/// TOML only has 64-bit floats, and a plain conversion turns 0.7 into 0.699999988079071.
+fn shortest_decimal<S: Serializer>(value: &f32, s: S) -> Result<S::Ok, S::Error> {
+    let decimal = value.to_string().parse().unwrap_or(f64::from(*value));
+    s.serialize_f64(decimal)
 }
 
 impl Default for AudioConfig {
@@ -296,6 +322,10 @@ impl Default for AudioConfig {
             input_device: "auto".into(),
             duck_percent: 99,
             cue_sounds: true,
+            start_cue: "default".into(),
+            stop_cue: "default".into(),
+            cancel_cue: "default".into(),
+            cue_volume: 1.0,
         }
     }
 }
@@ -366,6 +396,10 @@ impl Config {
 
     /// Effective config as TOML with secrets masked.
     pub fn to_masked_toml(&self) -> Result<String> {
+        Ok(toml::to_string_pretty(&self.masked())?)
+    }
+
+    fn masked(&self) -> Self {
         let mut shown = self.clone();
         for secret in [&mut shown.asr.cloud.api_key, &mut shown.polish.api_key]
             .into_iter()
@@ -373,7 +407,53 @@ impl Config {
         {
             secret.0 = mask(&secret.0);
         }
-        Ok(toml::to_string_pretty(&shown)?)
+        shown
+    }
+
+    /// `to_masked_toml` for reading: values that differ from the defaults stand out.
+    pub fn to_highlighted_toml(&self, theme: Theme) -> Result<String> {
+        let shown = self.masked();
+        let doc: DocumentMut = toml::to_string_pretty(&shown)?.parse()?;
+        let highlighter = Highlighter {
+            shown,
+            defaults: Self::default(),
+            theme,
+        };
+        let mut out = String::new();
+        highlighter.table(&mut out, doc.as_table(), "")?;
+        Ok(out)
+    }
+}
+
+struct Highlighter {
+    shown: Config,
+    defaults: Config,
+    theme: Theme,
+}
+
+impl Highlighter {
+    fn table(&self, out: &mut String, table: &toml_edit::Table, prefix: &str) -> Result<()> {
+        let theme = self.theme;
+        for (key, item) in table {
+            let path = format!("{prefix}{key}");
+            if let Some(section) = item.as_table() {
+                if !section.is_implicit() {
+                    let gap = if out.is_empty() { "" } else { "\n" };
+                    *out += &format!("{gap}{}\n", theme.primary(format!("[{path}]")));
+                }
+                self.table(out, section, &format!("{path}."))?;
+                continue;
+            }
+            let value = item.to_string();
+            let value = value.trim();
+            *out += &if self.shown.get(&path)? == self.defaults.get(&path)? {
+                let line = format!("{key} = {value} # default");
+                format!("{}\n", theme.muted(line))
+            } else {
+                format!("{} = {}\n", theme.focus(key), theme.primary(value))
+            };
+        }
+        Ok(())
     }
 }
 
@@ -430,6 +510,14 @@ impl ConfigFile {
         }
         Err(first_error.expect("the string candidate is always tried"))
             .with_context(|| format!("cannot set `{key}`"))
+    }
+
+    /// Sets a dotted key to exactly this string, even if it looks like another TOML value.
+    pub fn set_string(&mut self, key: &str, text: &str) -> Result<()> {
+        *self = self
+            .with_value(key, text.into())
+            .with_context(|| format!("cannot set `{key}`"))?;
+        Ok(())
     }
 
     fn with_value(&self, key: &str, mut value: toml_edit::Value) -> Result<Self> {
@@ -659,6 +747,67 @@ mod tests {
         assert_eq!(f.config.audio.duck_percent, 100);
         f.set("audio.duck_percent", "-3").unwrap();
         assert_eq!(f.config.audio.duck_percent, 0);
+    }
+
+    #[test]
+    fn highlighting_marks_defaults_and_keeps_the_content() {
+        let mut f = ConfigFile::parse("").unwrap();
+        f.set("hotkey.mode", "hold").unwrap();
+        f.set("polish.system_prompt", "\"one\\n[two]\\nthree = 3\"")
+            .unwrap();
+        f.set("polish.glossary", "a, b").unwrap();
+        f.set("polish.api_key", "sk-abcdefghijklmnop").unwrap();
+        let shown = f
+            .config
+            .to_highlighted_toml(Theme { enabled: true })
+            .unwrap();
+        assert!(shown.contains("\x1b[38;5;39m\x1b[1mmode\x1b[0m = \x1b[38;5;33m\"hold\"\x1b[0m\n"));
+        assert!(
+            shown.contains("\x1b[38;5;67m\x1b[2mkey = \"right_option\" # default\x1b[0m\n"),
+            "{shown}"
+        );
+        assert!(shown.contains("sk-****mnop") && !shown.contains("abcdef"));
+        let plain = console::strip_ansi_codes(&shown).replace(" # default\n", "\n");
+        assert_eq!(plain, f.config.to_masked_toml().unwrap());
+    }
+
+    #[test]
+    fn cue_settings_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let cases = [
+            ("audio.start_cue", "Pop", "default"),
+            ("audio.stop_cue", "~/Sounds/my stop.wav", "default"),
+            ("audio.cancel_cue", "none", "default"),
+            ("audio.cue_volume", "0.7", "1.0"),
+        ];
+        for (key, text, default) in cases {
+            let show = |f: &ConfigFile| match f.config.get(key).unwrap().unwrap() {
+                toml::Value::String(s) => s,
+                other => other.to_string(),
+            };
+            let mut f = ConfigFile::open(&path).unwrap();
+            assert_eq!(show(&f), default, "{key}");
+            f.set(key, text).unwrap();
+            f.save(&path).unwrap();
+            let mut f = ConfigFile::open(&path).unwrap();
+            assert_eq!(show(&f), text, "{key}");
+            let text = toml::to_string(&f.config).unwrap();
+            assert_eq!(toml::from_str::<Config>(&text).unwrap(), f.config);
+            assert!(f.unset(key).unwrap());
+            assert_eq!(show(&f), default, "{key}");
+        }
+    }
+
+    #[test]
+    fn cue_volume_is_clamped() {
+        let mut f = ConfigFile::parse("").unwrap();
+        for (text, volume) in [("9", 2.0), ("-1", 0.0), ("2", 2.0), ("0.25", 0.25)] {
+            f.set("audio.cue_volume", text).unwrap();
+            assert_eq!(f.config.audio.cue_volume, volume, "{text}");
+        }
+        assert!(f.set("audio.cue_volume", "nan").is_err());
+        assert!(f.set("audio.cue_volume", "loud").is_err());
     }
 
     #[test]

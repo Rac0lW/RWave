@@ -21,12 +21,21 @@ mod secrets;
 mod service;
 #[cfg(test)]
 mod test_http;
+mod theme;
 
-use clap::Parser;
+use clap::{ColorChoice, CommandFactory, FromArgMatches};
+use theme::Theme;
 use tracing_subscriber::EnvFilter;
 
 fn main() -> std::process::ExitCode {
-    let cli = cli::Cli::parse();
+    let command = cli::Cli::command();
+    // clap checks the stream it prints to by itself, but would also obey CLICOLOR_FORCE.
+    let command = if Theme::stdout().enabled || Theme::stderr().enabled {
+        command
+    } else {
+        command.color(ColorChoice::Never)
+    };
+    let cli = cli::Cli::from_arg_matches(&command.get_matches()).unwrap_or_else(|e| e.exit());
     let default_level = match cli.verbose {
         0 => "warn,symphonia=error,rwasr=info",
         1 => "info,symphonia=warn,rwasr=debug",
@@ -37,6 +46,7 @@ fn main() -> std::process::ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
+        .with_ansi(Theme::stderr().enabled)
         .with_target(false)
         .without_time()
         .init();
@@ -44,7 +54,7 @@ fn main() -> std::process::ExitCode {
     match commands::run(cli.command) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            eprintln!("{} {e:#}", Theme::stderr().err("error:"));
             std::process::ExitCode::FAILURE
         }
     }

@@ -1,5 +1,6 @@
 use crate::cli::ConfigCommand;
 use crate::config::{Config, ConfigFile, SECRET_KEYS, mask};
+use crate::theme::{self, Theme};
 use crate::{paths, secrets};
 use anyhow::{Context, Result, bail};
 use std::io::{IsTerminal, Read};
@@ -96,19 +97,30 @@ pub fn run(command: ConfigCommand) -> Result<()> {
 }
 
 fn show(config: &Config) -> Result<()> {
-    println!("# {}", paths::config_file().display());
+    let theme = Theme::stdout();
+    println!(
+        "{}",
+        theme.secondary(format!("# {}", paths::config_file().display()))
+    );
     for (spec, configured) in [
         (&secrets::CLOUD_ASR, &config.asr.cloud.api_key),
         (&secrets::POLISH, &config.polish.api_key),
     ] {
-        match secrets::resolve(spec, configured.as_ref()) {
-            Some((key, source)) => {
-                println!("# {} in use: {} from {source}", spec.key, mask(&key.0));
-            }
-            None => println!("# {} in use: none", spec.key),
-        }
+        let used = match secrets::resolve(spec, configured.as_ref()) {
+            Some((key, source)) => format!("{} from {source}", mask(&key.0)),
+            None => "none".into(),
+        };
+        println!(
+            "{}",
+            theme.secondary(format!("# {} in use: {used}", spec.key))
+        );
     }
-    print!("\n{}", config.to_masked_toml()?);
+    let toml = if theme.enabled {
+        config.to_highlighted_toml(theme)?
+    } else {
+        config.to_masked_toml()?
+    };
+    print!("\n{toml}");
     Ok(())
 }
 
@@ -131,7 +143,9 @@ fn mask_secrets(prefix: &str, section: &mut toml::Value) {
 
 fn read_secret(key: &str) -> Result<String> {
     if std::io::stdin().is_terminal() {
-        return Ok(dialoguer::Password::new().with_prompt(key).interact()?);
+        return Ok(dialoguer::Password::with_theme(&theme::prompts())
+            .with_prompt(key)
+            .interact()?);
     }
     let mut value = String::new();
     std::io::stdin().read_to_string(&mut value)?;
@@ -173,7 +187,7 @@ fn reset(yes: bool) -> Result<()> {
         if !std::io::stdin().is_terminal() {
             bail!("pass --yes to reset without a terminal");
         }
-        let confirmed = dialoguer::Confirm::new()
+        let confirmed = dialoguer::Confirm::with_theme(&theme::prompts())
             .with_prompt(format!("Reset {} to defaults?", path.display()))
             .default(false)
             .interact()?;
