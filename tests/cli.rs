@@ -147,7 +147,8 @@ fn on_a_terminal(home: &Home, vars: &[(&str, &str)], args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-const FOR_PEOPLE: [&[&str]; 10] = [
+const FOR_PEOPLE: [&[&str]; 11] = [
+    &["translate"],
     &["polish"],
     &["--help"],
     &["config", "show"],
@@ -319,6 +320,144 @@ fn polish_is_shown_and_switched() {
 }
 
 #[test]
+fn translate_is_off_until_switched_on() {
+    let home = Home::new();
+    let get = |key| home.stdout(&["config", "get", key]);
+    let status = home.stdout(&["translate"]);
+    assert_eq!(status, home.stdout(&["translate", "status"]));
+    assert!(status.starts_with("translate: off\n"), "{status}");
+    for line in [
+        "hotkey:    right Shift\n",
+        "language:  English\n",
+        "api key:   none\n",
+        "▸ 1. rwasr translate setup",
+    ] {
+        assert!(status.contains(line), "{status}");
+    }
+    let shown: toml::Table = home.stdout(&["config", "show"]).parse().unwrap();
+    assert_eq!(shown["translate"]["enabled"].as_bool(), Some(false));
+
+    let (_, on) = home.with_env(&[], &["translate", "on"]);
+    assert!(on.starts_with("translate is now on\n"), "{on}");
+    assert!(on.contains("▸ 1. rwasr translate setup"), "{on}");
+    let (_, on) = home.with_env(&[OPENAI], &["translate", "on"]);
+    assert_eq!(on, "translate is already on\n");
+    assert_eq!(get("translate.enabled"), "true\n");
+    assert_eq!(get("polish.enabled"), "false\n");
+    home.stdout(&["translate", "off"]);
+    assert_eq!(get("translate.enabled"), "false\n");
+    assert!(!home.rwasr(&["translate", "setup"]).status.success());
+
+    let (out, err) = home.with_env(&[DEEPSEEK], &["translate"]);
+    assert!(out.contains("DEEPSEEK_API_KEY"), "{out}");
+    assert!(!out.contains(DEEPSEEK.1) && !err.contains(DEEPSEEK.1));
+}
+
+#[test]
+fn doctor_reports_translation() {
+    let home = Home::new();
+    let row = |vars: &[(&str, &str)]| {
+        let (out, _) = home.with_env(vars, &["doctor"]);
+        let row = out.lines().find(|l| l.contains(" Translate "));
+        (row.unwrap().trim().to_owned(), out)
+    };
+    assert!(row(&[]).0.ends_with(" off"));
+    home.stdout(&["translate", "on"]);
+    let (line, out) = row(&[]);
+    assert!(
+        line.starts_with("warn") && line.contains("no API key"),
+        "{line}"
+    );
+    assert!(out.contains("rwasr translate setup"), "{out}");
+    let (line, _) = row(&[OPENAI]);
+    assert!(line.starts_with("ok"), "{line}");
+    assert!(
+        line.ends_with("on, right Shift, -> English, key from environment variable OPENAI_API_KEY"),
+        "{line}"
+    );
+    home.stdout(&["config", "set", "hotkey.key", "any_option"]);
+    home.stdout(&["config", "set", "translate.key", "other_option"]);
+    let (line, _) = row(&[OPENAI]);
+    assert!(
+        line.starts_with("warn") && line.contains("any_option"),
+        "{line}"
+    );
+}
+
+/// Answers every request with the same JSON. Passes the requests on.
+fn serve(body: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (requests, seen) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let mut client = client.unwrap();
+            client
+                .set_read_timeout(Some(std::time::Duration::from_millis(300)))
+                .unwrap();
+            let mut request = Vec::new();
+            let _ = client.read_to_end(&mut request);
+            let length = body.len();
+            let _ = write!(
+                client,
+                "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}"
+            );
+            let _ = requests.send(String::from_utf8_lossy(&request).into_owned());
+        }
+    });
+    (url, seen)
+}
+
+#[test]
+fn translation_uses_the_polish_endpoint_while_polish_is_off() {
+    let home = Home::new();
+    // Serves as both the speech recognition and the LLM.
+    let (url, requests) =
+        serve(r#"{"text":"ni hao","choices":[{"message":{"content":"Konnichiwa"}}]}"#);
+    home.stdout(&["config", "set", "polish.base_url", &url]);
+    home.stdout(&["config", "set", "asr.cloud.base_url", &url]);
+    home.stdout(&["config", "set", "asr.engine", "cloud"]);
+    let wav = home.path().join("speech.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 16_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut file = hound::WavWriter::create(&wav, spec).unwrap();
+    for i in 0..16_000 {
+        file.write_sample(if i % 40 < 20 { 8000i16 } else { -8000 })
+            .unwrap();
+    }
+    file.finalize().unwrap();
+    let wav = wav.to_str().unwrap();
+
+    assert_eq!(home.stdout(&["transcribe", wav]), "ni hao\n");
+    assert!(!home.stdout(&["history", "show"]).contains("translated"));
+    assert_eq!(requests.try_iter().count(), 1);
+    let args = ["transcribe", wav, "--translate", "--to", "Japanese"];
+    assert_eq!(home.stdout(&args), "Konnichiwa\n");
+    let sent: Vec<_> = requests.try_iter().collect();
+    assert!(sent[1].contains("into natural Japanese"), "{sent:?}");
+    let shown = home.stdout(&["history", "show"]);
+    assert!(shown.contains("translated: yes\n"), "{shown}");
+    assert_eq!(
+        home.stdout(&["config", "get", "translate.enabled"]),
+        "false\n"
+    );
+
+    let probed = || {
+        let (out, _) = home.with_env(&[], &["doctor", "--check-api"]);
+        out.contains("Translate API") && out.contains("answers and accepts the key")
+    };
+    home.stdout(&["config", "set", "asr.engine", "tinyasr"]);
+    assert!(!probed());
+    home.stdout(&["translate", "on"]);
+    assert!(probed());
+}
+
+#[test]
 fn provider_keys_are_used_only_for_their_own_host() {
     let home = Home::new();
     let key_line = |url: &str, vars: &[(&str, &str)]| {
@@ -358,6 +497,9 @@ fn install_warns_only_about_keys_that_are_needed_from_the_shell() {
     assert!(!install().contains(warning), "polish is off");
     home.stdout(&["polish", "on"]);
     assert!(install().contains(warning));
+    home.stdout(&["polish", "off"]);
+    home.stdout(&["translate", "on"]);
+    assert!(install().contains(warning), "translation needs it too");
     home.stdout(&["config", "set", "polish.api_key", "sk-stored-secret-4444"]);
     assert!(!install().contains(warning), "the stored key is used");
 }
@@ -394,26 +536,32 @@ const ANSWER: &str = r#"
 "#;
 const FINISH: &str = "expect eof\nexit [lindex [wait] 3]";
 
+/// Runs an interactive command and answers its questions.
+fn interact(home: &Home, vars: &[(&str, &str)], command: &str, answers: &str) -> String {
+    let script = format!("{ANSWER}\nspawn $env(RWASR) {command}\n{answers}\n{FINISH}");
+    let out = home
+        .command("/usr/bin/expect")
+        .args(["-c", &script])
+        .env("RWASR", env!("CARGO_BIN_EXE_rwasr"))
+        .env("TERM", "xterm-256color")
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{shown}");
+    for (_, secret) in vars {
+        assert!(!shown.contains(secret));
+    }
+    shown
+}
+
 #[test]
 fn polish_setup_keeps_the_key_of_the_chosen_provider_only() {
     let home = Home::new();
     home.create_keychain();
     let setup = |answers: &str| {
-        let script = format!("{ANSWER}\nspawn $env(RWASR) polish setup\n{answers}\n{FINISH}");
-        let out = home
-            .command("/usr/bin/expect")
-            .args(["-c", &script])
-            .env("RWASR", env!("CARGO_BIN_EXE_rwasr"))
-            .env("TERM", "xterm-256color")
-            .envs([DEEPSEEK, OPENAI])
-            .output()
-            .unwrap();
-        let shown = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success(), "{shown}");
+        let shown = interact(&home, &[DEEPSEEK, OPENAI], "polish setup", answers);
         assert!(shown.contains("rwasr doctor --check-api"), "{shown}");
-        for (_, secret) in [DEEPSEEK, OPENAI] {
-            assert!(!shown.contains(secret));
-        }
     };
     // Accepts every default: the detected provider, its URL and model, the import, the style.
     setup(
@@ -451,4 +599,91 @@ fn polish_setup_keeps_the_key_of_the_chosen_provider_only() {
     let status = home.stdout(&["polish"]);
     assert!(status.contains("https://api.openai.com/v1"), "{status}");
     assert!(status.contains("api key:   none"), "{status}");
+}
+
+#[test]
+fn translate_setup_shares_the_key_without_turning_polish_on() {
+    let home = Home::new();
+    home.create_keychain();
+    let shown = interact(
+        &home,
+        &[DEEPSEEK],
+        "translate setup",
+        r#"
+        answer "Translate to" "\033\[B\r"
+        answer "Tap while recording" "\r"
+        answer "detected: DEEPSEEK_API_KEY" "\r"
+        answer "base_url" "\r"
+        answer "model" "\r"
+        answer "Import DEEPSEEK_API_KEY" "\r"
+        "#,
+    );
+    for text in ["[1/4]", "[2/4]", "[3/4]", "[4/4]", "doctor --check-api"] {
+        assert!(shown.contains(text), "{text}: {shown}");
+    }
+    let status = home.stdout(&["translate"]);
+    for line in [
+        "translate: on\n",
+        "language:  Auto (Chinese <-> English)\n",
+        "provider:  DeepSeek\n",
+        "api key:   sk-****1111 from macOS Keychain\n",
+    ] {
+        assert!(status.contains(line), "{status}");
+    }
+    assert!(home.stdout(&["polish"]).starts_with("polish:    off\n"));
+
+    // With a key in place, every default keeps what there is.
+    interact(
+        &home,
+        &[],
+        "translate setup",
+        r#"
+        answer "Translate to" "\r"
+        answer "Tap while recording" "\033\[B\r"
+        answer "Keep DeepSeek" "\r"
+        "#,
+    );
+    let changed = status.replace("right Shift", "left Shift");
+    assert_eq!(home.stdout(&["translate"]), changed);
+}
+
+/// Declines everything that reaches beyond the home directory.
+#[test]
+fn init_enables_translation_only_on_request() {
+    let init = |translate: &str| {
+        let home = Home::new();
+        home.create_keychain();
+        let answers = format!(
+            r#"
+            answer "Speech recognition" "\r"
+            answer "Language model" "\r"
+            answer "Download it now" "n"
+            answer "Either Option" "\r"
+            answer "Hold to talk" "\r"
+            answer "Clean up transcripts" "\r"
+            {translate}
+            answer "Play sounds" "n"
+            answer "in the background" "n"
+            answer "Sign rwasr" "n"
+            "#
+        );
+        let shown = interact(&home, &[DEEPSEEK], "init", &answers);
+        assert!(shown.contains("[4/7] Translation"), "{shown}");
+        home.stdout(&["translate"])
+    };
+    let status = init(r#"answer "Translate on demand" "\r""#);
+    assert!(status.starts_with("translate: off\n"), "{status}");
+    let status = init(
+        r#"
+        answer "Translate on demand" "y"
+        answer "Translate to" "\r"
+        answer "Tap while recording" "\r"
+        answer "detected: DEEPSEEK_API_KEY" "\r"
+        answer "base_url" "\r"
+        answer "model" "\r"
+        answer "Import DEEPSEEK_API_KEY" "\r"
+        "#,
+    );
+    assert!(status.starts_with("translate: on\n"), "{status}");
+    assert!(status.contains("from macOS Keychain"), "{status}");
 }

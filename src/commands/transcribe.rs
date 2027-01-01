@@ -12,7 +12,7 @@ pub fn run(args: TranscribeArgs) -> Result<()> {
     pipeline::apply_overrides(&mut config, &args.asr);
     let audio = decode::load_16k_mono(&args.file)?;
     let seconds = audio.len() as f32 / SAMPLE_RATE as f32;
-    let mut pipeline = Pipeline::new(&config)?;
+    let mut pipeline = Pipeline::new(&config, args.asr.translates())?;
     let outcome = pipeline.run(&audio)?;
     tracing::debug!("{seconds:.1}s of audio took {:.2?}", outcome.elapsed);
     Recorder::new(&config, HistorySource::Transcribe).record(&outcome, audio.len(), None);
@@ -23,6 +23,7 @@ pub fn run(args: TranscribeArgs) -> Result<()> {
     let report = json!({
         "text": outcome.text,
         "raw_text": outcome.raw.text,
+        "translated": outcome.translated,
         "language": outcome.raw.language,
         "engine": config.asr.engine,
         "duration_secs": seconds,

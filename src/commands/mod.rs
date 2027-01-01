@@ -14,10 +14,11 @@ mod sign;
 mod status;
 mod toggle;
 mod transcribe;
+mod translate;
 
 use crate::asr::SAMPLE_RATE;
 use crate::audio::capture::RawClip;
-use crate::cli::{Command, HistoryCommand, PolishCommand};
+use crate::cli::{Command, HistoryCommand, PolishCommand, TranslateCommand};
 use crate::platform::macos::permissions::{MicrophoneAccess, microphone_access};
 use crate::service::Service;
 use crate::theme::{self, NextStep, Theme};
@@ -33,6 +34,9 @@ pub fn run(command: Command) -> Result<ExitCode> {
         Command::Cue(command) => cue::run(command)?,
         Command::Polish { command } => {
             polish::run(command.unwrap_or(PolishCommand::Status))?;
+        }
+        Command::Translate { command } => {
+            translate::run(command.unwrap_or(TranslateCommand::Status))?;
         }
         Command::Transcribe(args) => transcribe::run(args)?,
         Command::Record(args) => return record::run(args),

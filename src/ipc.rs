@@ -25,6 +25,8 @@ pub enum Command {
     Start,
     Stop,
     Cancel,
+    /// Switches translation of the current recording.
+    Translate,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,6 +62,9 @@ pub struct Reply {
     pub engine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// `Some(true)` while recording with translation switched on, else absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translating: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -71,6 +76,7 @@ impl Reply {
             state: None,
             engine: None,
             pid: None,
+            translating: None,
             error: Some(message.into()),
         }
     }
@@ -79,6 +85,9 @@ impl Reply {
 impl std::fmt::Display for Reply {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.state.map_or("running", DaemonState::name))?;
+        if self.translating == Some(true) {
+            f.write_str(" [translate]")?;
+        }
         if let (Some(engine), Some(pid)) = (&self.engine, self.pid) {
             write!(f, " ({engine}, pid {pid})")?;
         }
@@ -205,6 +214,7 @@ mod tests {
                 Command::Start => machine.external(External::Start),
                 Command::Stop => machine.external(External::Stop),
                 Command::Cancel => machine.external(External::Cancel),
+                Command::Translate => machine.external(External::Translate),
             };
             Reply {
                 ok: true,
@@ -215,6 +225,7 @@ mod tests {
                 }),
                 engine: Some("tinyasr".into()),
                 pid: Some(std::process::id()),
+                translating: None,
                 error: None,
             }
         })
@@ -244,7 +255,9 @@ mod tests {
             (Command::Start, Recording),
             (Command::Stop, Idle),
             (Command::Stop, Idle),
+            (Command::Translate, Idle),
             (Command::Start, Recording),
+            (Command::Translate, Recording),
             (Command::Cancel, Idle),
             (Command::Toggle, Recording),
         ] {
@@ -257,6 +270,18 @@ mod tests {
             assert_eq!(action, Some(Action::ToggleStop));
         }
         assert_eq!(send(Command::Status), Idle);
+    }
+
+    #[test]
+    fn replies_mention_translation_only_while_it_is_on() {
+        let old = r#"{"ok":true,"state":"recording","engine":"tinyasr","pid":7}"#;
+        let mut reply: Reply = serde_json::from_str(old).unwrap();
+        assert_eq!(reply.to_string(), "recording (tinyasr, pid 7)");
+        assert_eq!(serde_json::to_string(&reply).unwrap(), old);
+        reply.translating = Some(true);
+        assert_eq!(reply.to_string(), "recording [translate] (tinyasr, pid 7)");
+        let json = serde_json::to_string(&reply).unwrap();
+        assert!(json.contains(r#""translating":true"#), "{json}");
     }
 
     #[test]

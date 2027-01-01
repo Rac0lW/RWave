@@ -1,4 +1,4 @@
-use super::polish;
+use super::{polish, translate};
 use crate::asr::AsrError;
 use crate::audio::capture;
 use crate::audio::duck::{self, Output, Recovery};
@@ -95,6 +95,7 @@ pub fn run(check_api: bool) -> Result<ExitCode> {
     engine(&config, &mut report);
     daemon(&mut report);
     polish_setup(&config, &mut report);
+    translate_setup(&config, &mut report);
     if check_api {
         apis(&config, &mut report);
     }
@@ -320,6 +321,32 @@ fn polish_setup(config: &Config, report: &mut Report) {
     }
 }
 
+fn translate_setup(config: &Config, report: &mut Report) {
+    let translate = &config.translate;
+    if !translate.enabled {
+        return report.ok("Translate", "off");
+    }
+    let target = format!("on, {}, {}", translate.key.name(), translate.direction());
+    if polish::lacks_key(config) {
+        return report.warn(
+            "Translate",
+            format!("{target}, but no API key was found"),
+            Some(translate::setup_step("choose a provider and store its key")),
+        );
+    }
+    if translate.key.conflicts_with(config.hotkey.key) {
+        return report.warn(
+            "Translate",
+            translate::NO_OTHER_OPTION,
+            Some(translate::setup_step("choose another translate key")),
+        );
+    }
+    match secrets::resolve(&secrets::POLISH, config) {
+        Some((_, source)) => report.ok("Translate", format!("{target}, key from {source}")),
+        None => report.ok("Translate", format!("{target}, without a key")),
+    }
+}
+
 fn apis(config: &Config, report: &mut Report) {
     let cloud = &config.asr.cloud;
     if config.asr.engine == EngineKind::Cloud {
@@ -334,14 +361,16 @@ fn apis(config: &Config, report: &mut Report) {
     } else {
         report.ok("Cloud ASR API", "not used by the current engine");
     }
-    let polish = &config.polish;
-    if polish.enabled {
-        let result = probe(&secrets::POLISH, config);
-        let fix = Some(polish::setup_step("check the provider, model and key"));
-        record_probe("Polish API", &polish.base_url, result, fix, report);
-    } else {
-        report.ok("Polish API", "polish is disabled");
-    }
+    let about = "check the provider, model and key";
+    let (name, fix) = match (config.polish.enabled, config.translate.enabled) {
+        (false, false) => return report.ok("Polish API", "polish is disabled"),
+        (true, false) => ("Polish API", polish::setup_step(about)),
+        (false, true) => ("Translate API", translate::setup_step(about)),
+        // They share one endpoint and key.
+        (true, true) => ("LLM API", polish::setup_step(about)),
+    };
+    let result = probe(&secrets::POLISH, config);
+    record_probe(name, &config.polish.base_url, result, Some(fix), report);
 }
 
 fn probe(spec: &SecretSpec, config: &Config) -> Result<()> {

@@ -9,6 +9,8 @@ pub fn run(args: &ToggleArgs) -> Result<()> {
         Command::Stop
     } else if args.cancel {
         Command::Cancel
+    } else if args.translate {
+        Command::Translate
     } else {
         Command::Toggle
     };

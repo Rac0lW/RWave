@@ -40,12 +40,18 @@ pub struct HistoryEntry {
     pub language: Option<String>,
     /// Length of the audio.
     pub duration_ms: u64,
-    /// Time spent on recognition and polish.
+    /// Time spent on recognition and polish or translation.
     pub elapsed_ms: u64,
     pub raw_text: String,
     pub text: String,
     pub polished: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub translated: bool,
     pub target_app: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl HistoryEntry {
@@ -304,6 +310,7 @@ impl Recorder {
             raw_text: outcome.raw.text.clone(),
             text: outcome.text.clone(),
             polished: outcome.polished,
+            translated: outcome.translated,
             target_app,
         };
         if let Err(e) = self.store.append(entry, self.config.max_entries) {
@@ -353,6 +360,7 @@ pub mod tests {
             raw_text: format!("um {text}"),
             text: text.into(),
             polished: true,
+            translated: false,
             target_app: Some("Notes".into()),
         }
     }

@@ -9,7 +9,7 @@ use toml_edit::DocumentMut;
 /// Keys that hold credentials. Their values are masked in every listing.
 pub const SECRET_KEYS: [&str; 2] = ["asr.cloud.api_key", "polish.api_key"];
 /// Valid keys that have no default, so they are absent from a serialized default config.
-const OPTIONAL_KEYS: [&str; 9] = [
+const OPTIONAL_KEYS: [&str; 10] = [
     "asr.sensevoice.model_dir",
     "asr.qwen3_asr.hotwords",
     "asr.qwen3_asr.max_total_len",
@@ -19,6 +19,7 @@ const OPTIONAL_KEYS: [&str; 9] = [
     "asr.cloud.language",
     "polish.api_key",
     "polish.system_prompt",
+    "translate.system_prompt",
 ];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
@@ -74,6 +75,7 @@ pub fn mask(secret: &str) -> String {
 pub struct Config {
     pub asr: AsrConfig,
     pub polish: PolishConfig,
+    pub translate: TranslateConfig,
     pub hotkey: HotkeyConfig,
     pub audio: AudioConfig,
     pub output: OutputConfig,
@@ -251,6 +253,94 @@ pub enum HotkeyKey {
     AnyOption,
 }
 
+/// The key that switches translation while recording.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslateKey {
+    #[default]
+    RightShift,
+    LeftShift,
+    AnyShift,
+    RightCommand,
+    LeftCommand,
+    Control,
+    /// The Option key that does not record.
+    OtherOption,
+}
+
+impl TranslateKey {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::RightShift => "right Shift",
+            Self::LeftShift => "left Shift",
+            Self::AnyShift => "Shift",
+            Self::RightCommand => "right Command",
+            Self::LeftCommand => "left Command",
+            Self::Control => "Control",
+            Self::OtherOption => "the other Option",
+        }
+    }
+
+    /// With either Option recording, no other one is left.
+    pub fn conflicts_with(self, hotkey: HotkeyKey) -> bool {
+        self == Self::OtherOption && hotkey == HotkeyKey::AnyOption
+    }
+}
+
+/// Uses the endpoint, key, timeout and glossary of `[polish]`, whether or not polish is enabled.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TranslateConfig {
+    pub enabled: bool,
+    pub key: TranslateKey,
+    /// The name of a language, or `auto` for Chinese to English and anything else to Chinese.
+    #[serde(deserialize_with = "not_blank")]
+    pub target_language: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_prompt: Option<String>,
+}
+
+impl Default for TranslateConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            key: TranslateKey::RightShift,
+            target_language: "English".into(),
+            system_prompt: None,
+        }
+    }
+}
+
+impl TranslateConfig {
+    pub fn is_auto(&self) -> bool {
+        self.target_language.eq_ignore_ascii_case("auto")
+    }
+
+    pub fn custom_prompt(&self) -> Option<&str> {
+        let prompt = self.system_prompt.as_deref();
+        prompt.filter(|p| !p.trim().is_empty())
+    }
+
+    /// What translation does, for a status line.
+    pub fn direction(&self) -> String {
+        if self.custom_prompt().is_some() {
+            "custom prompt".into()
+        } else if self.is_auto() {
+            "Chinese <-> English".into()
+        } else {
+            format!("-> {}", self.target_language)
+        }
+    }
+}
+
+fn not_blank<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let text = String::deserialize(d)?;
+    if text.trim().is_empty() {
+        return Err(serde::de::Error::custom("the language must not be empty"));
+    }
+    Ok(text.trim().to_owned())
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HotkeyMode {
@@ -379,6 +469,13 @@ impl Default for HistoryConfig {
 impl Config {
     pub fn load() -> Result<Self> {
         Ok(ConfigFile::open(&paths::config_file())?.config)
+    }
+
+    /// The key that switches translation while recording, if translation is enabled and the key
+    /// can work.
+    pub fn translate_key(&self) -> Option<TranslateKey> {
+        let key = self.translate.key;
+        (self.translate.enabled && !key.conflicts_with(self.hotkey.key)).then_some(key)
     }
 
     /// Looks up a dotted key in the effective config. `Ok(None)` is a known key without a value.
@@ -632,6 +729,31 @@ mod tests {
             max_entries: 0,
         };
         assert_eq!(saved, expected);
+    }
+
+    #[test]
+    fn translation_is_off_until_enabled() {
+        let mut f = ConfigFile::parse("").unwrap();
+        assert!(!f.config.translate.enabled);
+        assert_eq!(f.config.translate_key(), None);
+        let value = |f: &ConfigFile, key| f.config.get(key).unwrap();
+        assert_eq!(value(&f, "translate.key"), Some("right_shift".into()));
+        let language = value(&f, "translate.target_language");
+        assert_eq!(language, Some("English".into()));
+        assert_eq!(value(&f, "translate.system_prompt"), None);
+
+        f.set("translate.enabled", "true").unwrap();
+        assert_eq!(f.config.translate_key(), Some(TranslateKey::RightShift));
+        f.set("translate.key", "other_option").unwrap();
+        assert_eq!(f.config.translate_key(), Some(TranslateKey::OtherOption));
+        f.set("hotkey.key", "any_option").unwrap();
+        assert_eq!(f.config.translate_key(), None);
+
+        assert!(f.set("translate.key", "space").is_err());
+        assert!(f.set_string("translate.target_language", " ").is_err());
+        f.set("translate.system_prompt", "To French.").unwrap();
+        let text = toml::to_string(&f.config).unwrap();
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), f.config);
     }
 
     #[test]

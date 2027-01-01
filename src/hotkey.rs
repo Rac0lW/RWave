@@ -1,10 +1,16 @@
 //! Solo-Option gesture recognition. Pure logic: time comes in with every call, and the event tap
 //! lives in `platform::macos::hotkey`.
-use crate::config::{HotkeyConfig, HotkeyKey, HotkeyMode};
+use crate::config::{HotkeyConfig, HotkeyKey, HotkeyMode, TranslateKey};
 use std::time::{Duration, Instant};
 
+const KEY_RIGHT_COMMAND: i64 = 54;
+const KEY_LEFT_COMMAND: i64 = 55;
+const KEY_LEFT_SHIFT: i64 = 56;
 const KEY_LEFT_OPTION: i64 = 58;
+const KEY_LEFT_CONTROL: i64 = 59;
+const KEY_RIGHT_SHIFT: i64 = 60;
 const KEY_RIGHT_OPTION: i64 = 61;
+const KEY_RIGHT_CONTROL: i64 = 62;
 const KEY_CAPS_LOCK: i64 = 57;
 const KEY_ESCAPE: i64 = 53;
 
@@ -12,8 +18,15 @@ const FLAG_SHIFT: u64 = 0x2_0000;
 const FLAG_CONTROL: u64 = 0x4_0000;
 const FLAG_COMMAND: u64 = 0x10_0000;
 const FLAG_FN: u64 = 0x80_0000;
+// One physical key each. The flags above are set by the keys of both sides.
+const FLAG_LEFT_CONTROL: u64 = 0x1;
+const FLAG_LEFT_SHIFT: u64 = 0x2;
+const FLAG_RIGHT_SHIFT: u64 = 0x4;
+const FLAG_LEFT_COMMAND: u64 = 0x8;
+const FLAG_RIGHT_COMMAND: u64 = 0x10;
 const FLAG_LEFT_OPTION: u64 = 0x20;
 const FLAG_RIGHT_OPTION: u64 = 0x40;
+const FLAG_RIGHT_CONTROL: u64 = 0x2000;
 
 /// An event as the tap sees it.
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +50,8 @@ pub enum External {
     Start,
     Stop,
     Cancel,
+    /// Switch translation of the current recording.
+    Translate,
 }
 
 /// An event as the gesture machine needs it.
@@ -44,13 +59,20 @@ pub enum External {
 pub enum Input {
     TargetDown,
     TargetUp,
+    TranslateDown,
+    TranslateUp,
     Escape,
     /// Anything that makes the current Option press part of a shortcut.
     Other,
 }
 
 impl Input {
-    pub fn from_raw(event: RawEvent, target: HotkeyKey) -> Option<Self> {
+    /// Without a `translate_key` there is never a `TranslateDown` or `TranslateUp`.
+    pub fn from_raw(
+        event: RawEvent,
+        target: HotkeyKey,
+        translate_key: Option<TranslateKey>,
+    ) -> Option<Self> {
         let (keycode, flags) = match event {
             RawEvent::KeyDown {
                 keycode: KEY_ESCAPE,
@@ -61,6 +83,15 @@ impl Input {
             RawEvent::FlagsChanged { keycode, .. } if keycode == KEY_CAPS_LOCK => return None,
             RawEvent::FlagsChanged { keycode, flags } => (keycode, flags),
         };
+        if let Some(key) = translate_key.and_then(|key| translate_modifier(key, keycode, target)) {
+            return Some(if flags & key.flag == 0 {
+                Self::TranslateUp
+            } else if flags & key.others(target) != 0 {
+                Self::Other
+            } else {
+                Self::TranslateDown
+            });
+        }
         let own_flag = match (keycode, target) {
             (KEY_LEFT_OPTION, HotkeyKey::LeftOption | HotkeyKey::AnyOption) => FLAG_LEFT_OPTION,
             (KEY_RIGHT_OPTION, HotkeyKey::RightOption | HotkeyKey::AnyOption) => FLAG_RIGHT_OPTION,
@@ -78,6 +109,53 @@ impl Input {
     }
 }
 
+struct Modifier {
+    flag: u64,
+    /// Set by this key and the same one on the other side.
+    shared_flag: u64,
+}
+
+impl Modifier {
+    /// Flags that make a press of this key part of a shortcut. The recording Option is not one of
+    /// them, as it is down during push-to-talk.
+    fn others(&self, target: HotkeyKey) -> u64 {
+        let recording = match target {
+            HotkeyKey::LeftOption => FLAG_LEFT_OPTION,
+            HotkeyKey::RightOption => FLAG_RIGHT_OPTION,
+            HotkeyKey::AnyOption => FLAG_LEFT_OPTION | FLAG_RIGHT_OPTION,
+        };
+        let either_side = FLAG_SHIFT | FLAG_CONTROL | FLAG_COMMAND | FLAG_FN;
+        let one_side = FLAG_LEFT_SHIFT
+            | FLAG_RIGHT_SHIFT
+            | FLAG_LEFT_CONTROL
+            | FLAG_RIGHT_CONTROL
+            | FLAG_LEFT_COMMAND
+            | FLAG_RIGHT_COMMAND
+            | FLAG_LEFT_OPTION
+            | FLAG_RIGHT_OPTION;
+        either_side & !self.shared_flag | one_side & !self.flag & !recording
+    }
+}
+
+/// The modifier behind `keycode` if it is the configured translate key.
+fn translate_modifier(key: TranslateKey, keycode: i64, target: HotkeyKey) -> Option<Modifier> {
+    use TranslateKey::*;
+    let (flag, shared_flag) = match (key, keycode) {
+        (LeftShift | AnyShift, KEY_LEFT_SHIFT) => (FLAG_LEFT_SHIFT, FLAG_SHIFT),
+        (RightShift | AnyShift, KEY_RIGHT_SHIFT) => (FLAG_RIGHT_SHIFT, FLAG_SHIFT),
+        (LeftCommand, KEY_LEFT_COMMAND) => (FLAG_LEFT_COMMAND, FLAG_COMMAND),
+        (RightCommand, KEY_RIGHT_COMMAND) => (FLAG_RIGHT_COMMAND, FLAG_COMMAND),
+        (Control, KEY_LEFT_CONTROL) => (FLAG_LEFT_CONTROL, FLAG_CONTROL),
+        (Control, KEY_RIGHT_CONTROL) => (FLAG_RIGHT_CONTROL, FLAG_CONTROL),
+        (OtherOption, KEY_LEFT_OPTION) if target == HotkeyKey::RightOption => (FLAG_LEFT_OPTION, 0),
+        (OtherOption, KEY_RIGHT_OPTION) if target == HotkeyKey::LeftOption => {
+            (FLAG_RIGHT_OPTION, 0)
+        }
+        _ => return None,
+    };
+    Some(Modifier { flag, shared_flag })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     ToggleStart,
@@ -85,6 +163,8 @@ pub enum Action {
     HoldStart,
     HoldStop,
     Cancel,
+    /// Only while recording, which goes on.
+    ToggleTranslate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +186,8 @@ pub struct Machine {
     mode: HotkeyMode,
     threshold: Duration,
     state: State,
+    /// The translate key went down while recording, and nothing else happened since.
+    translate_armed: bool,
 }
 
 impl Machine {
@@ -114,6 +196,7 @@ impl Machine {
             mode: config.mode,
             threshold: Duration::from_millis(config.hold_threshold_ms),
             state: State::Idle,
+            translate_armed: false,
         }
     }
 
@@ -139,11 +222,14 @@ impl Machine {
     pub fn external(&mut self, request: External) -> Option<Action> {
         let recording = self.is_recording();
         let action = match (request, recording) {
+            (External::Translate, true) => return Some(Action::ToggleTranslate),
+            (External::Translate, false) => return None,
             (External::Toggle | External::Start, false) => Action::ToggleStart,
             (External::Toggle | External::Stop, true) => Action::ToggleStop,
             (External::Cancel, true) => Action::Cancel,
             (External::Start, true) | (External::Stop | External::Cancel, false) => return None,
         };
+        self.translate_armed = false;
         let option_is_down = !matches!(self.state, State::Idle | State::Recording);
         self.state = match (recording, option_is_down) {
             (false, false) => State::Recording,
@@ -156,6 +242,7 @@ impl Machine {
 
     /// The recording this machine asked for did not start.
     pub fn abandon_recording(&mut self) {
+        self.translate_armed = false;
         self.state = match self.state {
             State::Recording => State::Idle,
             State::Holding | State::RecordingArmed | State::RecordingSpoiled => State::Spoiled,
@@ -183,6 +270,19 @@ impl Machine {
 
     pub fn input(&mut self, input: Input, at: Instant) -> Option<Action> {
         use State::*;
+        // Any input but the release of the translate key ends its tap.
+        let translate_tapped = std::mem::take(&mut self.translate_armed);
+        let input = match (self.state, input) {
+            (Recording | Holding | RecordingSpoiled, Input::TranslateDown) => {
+                self.translate_armed = true;
+                return None;
+            }
+            (Recording | Holding | RecordingSpoiled, Input::TranslateUp) => {
+                return translate_tapped.then_some(Action::ToggleTranslate);
+            }
+            (_, Input::TranslateDown | Input::TranslateUp) => Input::Other,
+            (_, input) => input,
+        };
         let (next, action) = match (self.state, input) {
             (Idle | Spoiled | Armed { .. }, Input::TargetDown) => (Armed { since: at }, None),
             (Armed { since }, Input::TargetUp) => (Idle, self.tap(at - since)),
@@ -490,10 +590,210 @@ mod tests {
         ];
         for (event, target, expected) in cases {
             assert_eq!(
-                Input::from_raw(event, target),
+                Input::from_raw(event, target, None),
                 expected,
                 "{event:?} {target:?}"
             );
         }
+    }
+
+    #[test]
+    fn solo_taps_of_the_translate_key_toggle_it_while_recording() {
+        let steps = [
+            (0, TargetDown),
+            (100, TargetUp),
+            (1000, TranslateDown),
+            (1100, TranslateUp),
+            (2000, TranslateDown),
+            (2100, TranslateUp),
+            (3000, TargetDown),
+            (3100, TargetUp),
+            (4000, TranslateDown),
+            (4100, TranslateUp),
+        ];
+        assert_eq!(
+            run(HotkeyMode::Hybrid, &steps),
+            [
+                Action::ToggleStart,
+                Action::ToggleTranslate,
+                Action::ToggleTranslate,
+                Action::ToggleStop
+            ]
+        );
+    }
+
+    #[test]
+    fn the_translate_key_as_part_of_a_shortcut_does_nothing() {
+        let steps = [
+            (0, TargetDown),
+            (100, TargetUp),
+            (1000, TranslateDown),
+            (1050, Other),
+            (1100, TranslateUp),
+            // Typed with Option down to stop: neither stops nor translates.
+            (2000, TargetDown),
+            (2050, TranslateDown),
+            (2100, TranslateUp),
+            (2150, TargetUp),
+            (3000, TranslateDown),
+            (3050, Escape),
+            (3100, TranslateUp),
+        ];
+        assert_eq!(
+            run(HotkeyMode::Hybrid, &steps),
+            [Action::ToggleStart, Action::Cancel]
+        );
+    }
+
+    #[test]
+    fn push_to_talk_goes_on_while_translation_is_toggled() {
+        for mode in [HotkeyMode::Hybrid, HotkeyMode::Hold] {
+            let steps = [
+                (0, TargetDown),
+                (1000, TranslateDown),
+                (1100, TranslateUp),
+                (2000, TargetUp),
+            ];
+            assert_eq!(
+                run(mode, &steps),
+                [Action::HoldStart, Action::ToggleTranslate, Action::HoldStop]
+            );
+            // Released after the recording has ended.
+            let steps = [
+                (0, TargetDown),
+                (1000, TranslateDown),
+                (2000, TargetUp),
+                (2100, TranslateUp),
+            ];
+            assert_eq!(run(mode, &steps), [Action::HoldStart, Action::HoldStop]);
+        }
+    }
+
+    #[test]
+    fn the_translate_key_is_an_ordinary_modifier_when_idle() {
+        for mode in [HotkeyMode::Hybrid, HotkeyMode::Toggle, HotkeyMode::Hold] {
+            let steps = [
+                (0, TranslateDown),
+                (50, TranslateUp),
+                (100, TargetDown),
+                (150, TranslateDown),
+                (200, TranslateUp),
+                (1500, TargetUp),
+            ];
+            assert_eq!(run(mode, &steps), []);
+        }
+    }
+
+    #[test]
+    fn external_translate_needs_a_recording_and_keeps_it() {
+        let mut m = Machine::new(&HotkeyConfig::default());
+        assert_eq!(m.external(External::Translate), None);
+        assert!(!m.is_recording());
+        m.external(External::Start);
+        for _ in 0..2 {
+            let action = m.external(External::Translate);
+            assert_eq!(action, Some(Action::ToggleTranslate));
+            assert!(m.is_recording());
+        }
+        let t = Instant::now();
+        m.input(TranslateDown, t);
+        assert_eq!(m.external(External::Stop), Some(Action::ToggleStop));
+        m.external(External::Start);
+        assert_eq!(m.input(TranslateUp, t), None, "pressed for the last one");
+    }
+
+    #[test]
+    fn translate_keys_are_classified() {
+        use HotkeyKey::{AnyOption, LeftOption, RightOption};
+        use TranslateKey::*;
+        const SHIFT_L: u64 = FLAG_SHIFT | 0x2;
+        const SHIFT_R: u64 = FLAG_SHIFT | 0x4;
+        const COMMAND_L: u64 = FLAG_COMMAND | 0x8;
+        const COMMAND_R: u64 = FLAG_COMMAND | 0x10;
+        const CONTROL_L: u64 = FLAG_CONTROL | 0x1;
+        const CONTROL_R: u64 = FLAG_CONTROL | 0x2000;
+        const OPTION_L: u64 = 0x8_0020;
+        const OPTION_R: u64 = 0x8_0040;
+        const CAPS: u64 = 0x1_0000;
+        let cases = [
+            (RightShift, RightOption, 60, SHIFT_R, TranslateDown),
+            (RightShift, RightOption, 60, 0x100, TranslateUp),
+            (RightShift, RightOption, 60, SHIFT_R | CAPS, TranslateDown),
+            (RightShift, RightOption, 56, SHIFT_L, Other),
+            (RightShift, RightOption, 60, SHIFT_R | SHIFT_L, Other),
+            (RightShift, RightOption, 60, SHIFT_L, TranslateUp),
+            // Push-to-talk, and its release.
+            (
+                RightShift,
+                RightOption,
+                60,
+                SHIFT_R | OPTION_R,
+                TranslateDown,
+            ),
+            (RightShift, RightOption, 60, OPTION_R, TranslateUp),
+            (RightShift, RightOption, 61, SHIFT_R, TargetUp),
+            (RightShift, AnyOption, 60, SHIFT_R | OPTION_L, TranslateDown),
+            (RightShift, RightOption, 60, SHIFT_R | OPTION_L, Other),
+            (RightShift, RightOption, 60, SHIFT_R | COMMAND_L, Other),
+            (RightShift, RightOption, 60, SHIFT_R | CONTROL_L, Other),
+            (RightShift, RightOption, 60, SHIFT_R | FLAG_FN, Other),
+            (RightShift, RightOption, 55, COMMAND_L | SHIFT_R, Other),
+            (LeftShift, RightOption, 56, SHIFT_L, TranslateDown),
+            (LeftShift, RightOption, 60, SHIFT_R, Other),
+            (AnyShift, RightOption, 56, SHIFT_L, TranslateDown),
+            (AnyShift, RightOption, 60, SHIFT_R, TranslateDown),
+            (AnyShift, RightOption, 60, SHIFT_R | SHIFT_L, Other),
+            (RightCommand, RightOption, 54, COMMAND_R, TranslateDown),
+            (RightCommand, RightOption, 54, COMMAND_R | SHIFT_L, Other),
+            (RightCommand, RightOption, 55, COMMAND_L, Other),
+            (LeftCommand, RightOption, 55, COMMAND_L, TranslateDown),
+            (Control, RightOption, 59, CONTROL_L, TranslateDown),
+            (
+                Control,
+                RightOption,
+                62,
+                CONTROL_R | OPTION_R,
+                TranslateDown,
+            ),
+            (Control, RightOption, 62, 0, TranslateUp),
+            (OtherOption, RightOption, 58, OPTION_L, TranslateDown),
+            (
+                OtherOption,
+                RightOption,
+                58,
+                OPTION_L | OPTION_R,
+                TranslateDown,
+            ),
+            (OtherOption, RightOption, 61, OPTION_R, TargetDown),
+            (OtherOption, LeftOption, 61, OPTION_R, TranslateDown),
+            (OtherOption, LeftOption, 58, OPTION_L, TargetDown),
+            (OtherOption, AnyOption, 58, OPTION_L, TargetDown),
+            (OtherOption, AnyOption, 61, 0, TargetUp),
+        ];
+        for (key, target, keycode, flags, expected) in cases {
+            let event = RawEvent::FlagsChanged { keycode, flags };
+            assert_eq!(
+                Input::from_raw(event, target, Some(key)),
+                Some(expected),
+                "{key:?} {target:?} {event:?}"
+            );
+            let disabled = Input::from_raw(event, target, None);
+            assert!(
+                !matches!(disabled, Some(TranslateDown | TranslateUp)),
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_translate_key_nothing_toggles_translation() {
+        let mut m = Machine::new(&HotkeyConfig::default());
+        m.external(External::Start);
+        for flags in [FLAG_SHIFT | 0x4, 0] {
+            let event = RawEvent::FlagsChanged { keycode: 60, flags };
+            let input = Input::from_raw(event, HotkeyKey::RightOption, None).unwrap();
+            assert_eq!(m.input(input, Instant::now()), None);
+        }
+        assert!(m.is_recording());
     }
 }

@@ -1,11 +1,12 @@
 use super::permissions::ANSWER_TIMEOUT;
-use super::usable_audio;
+use super::{translate, usable_audio};
 use crate::audio::capture::RawClip;
 use crate::audio::cue::{self, Cue};
 use crate::audio::duck::{self, Recovery};
 use crate::cli::ListenArgs;
 use crate::config::{
-    AudioConfig, Config, EngineKind, HotkeyConfig, HotkeyKey, HotkeyMode, OutputConfig, OutputMode,
+    AudioConfig, Config, EngineKind, HotkeyKey, HotkeyMode, OutputConfig, OutputMode,
+    TranslateConfig,
 };
 use crate::history::{HistorySource, Recorder};
 use crate::hotkey::{Action, External, Input, Machine};
@@ -34,6 +35,7 @@ enum Event {
 struct Job {
     clip: RawClip,
     target: Option<i64>,
+    translate: bool,
 }
 
 struct Session {
@@ -41,6 +43,11 @@ struct Session {
     engine: EngineKind,
     machine: Machine,
     recording: Option<Recording>,
+    translate: TranslateConfig,
+    /// Whether a recording starts with translation on: `--translate`.
+    always_translate: bool,
+    /// Whether the current recording will be translated.
+    translate_recording: bool,
     jobs: mpsc::Sender<Job>,
     /// Jobs sent and not finished yet.
     pending: Arc<AtomicUsize>,
@@ -48,7 +55,17 @@ struct Session {
 
 impl Session {
     fn perform(&mut self, action: Action) -> Result<()> {
+        if action == Action::ToggleTranslate {
+            if self.recording.is_some() {
+                self.translate_recording = !self.translate_recording;
+                translate::announce(self.translate_recording, &self.translate);
+            }
+            return Ok(());
+        }
+        // The choice belongs to one recording, which starts or ends here.
+        let translate = std::mem::replace(&mut self.translate_recording, self.always_translate);
         match action {
+            Action::ToggleTranslate => {}
             Action::ToggleStart | Action::HoldStart => match Recording::start(&self.audio) {
                 Ok(started) => {
                     self.recording = Some(started);
@@ -65,7 +82,11 @@ impl Session {
                     let clip = recording.stop();
                     self.pending.fetch_add(1, Ordering::SeqCst);
                     self.jobs
-                        .send(Job { clip, target })
+                        .send(Job {
+                            clip,
+                            target,
+                            translate,
+                        })
                         .context("the transcription thread stopped")?;
                 }
             }
@@ -80,12 +101,16 @@ impl Session {
     }
 
     fn answer(&mut self, command: ipc::Command) -> Reply {
+        if command == ipc::Command::Translate && !self.translate.enabled {
+            return Reply::error("translation is off; run `rwasr translate setup`");
+        }
         let request = match command {
             ipc::Command::Status => None,
             ipc::Command::Toggle => Some(External::Toggle),
             ipc::Command::Start => Some(External::Start),
             ipc::Command::Stop => Some(External::Stop),
             ipc::Command::Cancel => Some(External::Cancel),
+            ipc::Command::Translate => Some(External::Translate),
         };
         let done = match request.and_then(|request| self.machine.external(request)) {
             Some(action) => self.perform(action),
@@ -100,6 +125,7 @@ impl Session {
             state: Some(self.state()),
             engine: Some(self.engine.name().into()),
             pid: Some(std::process::id()),
+            translating: (self.recording.is_some() && self.translate_recording).then_some(true),
             error,
         }
     }
@@ -123,7 +149,7 @@ pub fn run(args: ListenArgs) -> Result<()> {
         eprintln!("restored the output volume after an unclean exit");
     }
     check_permissions(&config, args.prompt_permissions)?;
-    let pipeline = Pipeline::new(&config)?;
+    let pipeline = Pipeline::new(&config, args.asr.translates())?;
 
     let (events, inbox) = mpsc::channel();
     let on_signal = events.clone();
@@ -135,7 +161,11 @@ pub fn run(args: ListenArgs) -> Result<()> {
         }
     })?;
     let on_key = events.clone();
-    hotkey::watch(config.hotkey.key, move |input, at| {
+    let translate_key = config.translate_key();
+    if config.translate.enabled && translate_key.is_none() {
+        tracing::warn!("{}", translate::NO_OTHER_OPTION);
+    }
+    hotkey::watch(config.hotkey.key, translate_key, move |input, at| {
         let _ = on_key.send(Event::Hotkey(input, at));
     })?;
 
@@ -153,15 +183,15 @@ pub fn run(args: ListenArgs) -> Result<()> {
     let _socket = ipc::serve(&ipc::socket_path(), move |command| ask(&events, command))
         .inspect_err(|e| tracing::warn!("`rwasr toggle` and `status` will not work: {e:#}"));
 
-    eprintln!(
-        "ready: {}. Escape cancels, Ctrl+C quits.",
-        usage(&config.hotkey)
-    );
+    eprintln!("ready: {}. Escape cancels, Ctrl+C quits.", usage(&config));
     let mut session = Session {
         audio: config.audio,
         engine: config.asr.engine,
         machine: Machine::new(&config.hotkey),
         recording: None,
+        translate: config.translate,
+        always_translate: args.asr.translates(),
+        translate_recording: args.asr.translates(),
         jobs,
         pending,
     };
@@ -233,7 +263,7 @@ fn handle(
         eprintln!("too short, ignored");
         return Ok(());
     };
-    let outcome = pipeline.run(&audio)?;
+    let outcome = pipeline.run_with_translate(&audio, job.translate)?;
     tracing::debug!("transcribed in {:.2?}", outcome.elapsed);
     if outcome.text.is_empty() {
         eprintln!("no speech recognized");
@@ -314,22 +344,28 @@ fn check_permissions(config: &Config, ask_for_all: bool) -> Result<()> {
     Ok(())
 }
 
-fn usage(hotkey: &HotkeyConfig) -> String {
+fn usage(config: &Config) -> String {
+    let hotkey = &config.hotkey;
     let key = match hotkey.key {
         HotkeyKey::RightOption => "right Option",
         HotkeyKey::LeftOption => "left Option",
         HotkeyKey::AnyOption => "Option",
     };
-    match hotkey.mode {
+    let record = match hotkey.mode {
         HotkeyMode::Hybrid => format!("tap {key} to start and stop, or hold it while speaking"),
         HotkeyMode::Toggle => format!("tap {key} to start and stop"),
         HotkeyMode::Hold => format!("hold {key} while speaking"),
+    };
+    match translate::usage(config) {
+        Some(translate) => format!("{record}; {translate}"),
+        None => record,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::HotkeyConfig;
 
     /// A session whose microphone does not exist, so nothing is ever recorded.
     fn session() -> Session {
@@ -343,6 +379,9 @@ mod tests {
             engine: EngineKind::SenseVoice,
             machine: Machine::new(&HotkeyConfig::default()),
             recording: None,
+            translate: TranslateConfig::default(),
+            always_translate: false,
+            translate_recording: false,
             jobs: mpsc::channel().0,
             pending: Arc::default(),
         }
@@ -364,6 +403,37 @@ mod tests {
         session.pending.store(1, Ordering::SeqCst);
         let state = session.answer(ipc::Command::Status).state;
         assert_eq!(state, Some(DaemonState::Transcribing));
+    }
+
+    #[test]
+    fn translation_needs_opting_in_and_a_recording() {
+        let mut session = session();
+        let reply = session.answer(ipc::Command::Translate);
+        assert!(!reply.ok);
+        assert!(reply.error.unwrap().contains("rwasr translate setup"));
+        session.translate.enabled = true;
+        let reply = session.answer(ipc::Command::Translate);
+        assert!(reply.ok);
+        assert_eq!(
+            (reply.state, reply.translating),
+            (Some(DaemonState::Idle), None)
+        );
+        assert!(!session.translate_recording);
+    }
+
+    #[test]
+    fn usage_names_the_translate_key_only_when_enabled() {
+        let mut config = Config::default();
+        assert!(!usage(&config).contains("translate"));
+        config.translate.enabled = true;
+        assert!(
+            usage(&config).ends_with("; tap right Shift while recording to translate to English")
+        );
+        config.translate.target_language = "auto".into();
+        assert!(usage(&config).ends_with("to translate between Chinese and English"));
+        config.translate.key = crate::config::TranslateKey::OtherOption;
+        config.hotkey.key = HotkeyKey::AnyOption;
+        assert!(!usage(&config).contains("translate"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Listen-only event tap that feeds `crate::hotkey`.
-use crate::config::HotkeyKey;
+use crate::config::{HotkeyKey, TranslateKey};
 use crate::hotkey::{Input, RawEvent};
 use anyhow::{Context, Result};
 use objc2_core_foundation::{CFMachPort, CFRetained, CFRunLoop, kCFRunLoopCommonModes};
@@ -16,12 +16,17 @@ use std::time::Instant;
 struct Tap {
     port: OnceCell<CFRetained<CFMachPort>>,
     target: HotkeyKey,
+    translate_key: Option<TranslateKey>,
     deliver: Box<dyn Fn(Input, Instant)>,
 }
 
 /// Watches the keyboard for the life of the process on a thread of its own. `deliver` runs on that
 /// thread and must return quickly, or macOS disables the tap.
-pub fn watch(target: HotkeyKey, deliver: impl Fn(Input, Instant) + Send + 'static) -> Result<()> {
+pub fn watch(
+    target: HotkeyKey,
+    translate_key: Option<TranslateKey>,
+    deliver: impl Fn(Input, Instant) + Send + 'static,
+) -> Result<()> {
     let (ready, started) = mpsc::channel();
     std::thread::Builder::new()
         .name("hotkey".into())
@@ -29,6 +34,7 @@ pub fn watch(target: HotkeyKey, deliver: impl Fn(Input, Instant) + Send + 'stati
             let tap = Box::new(Tap {
                 port: OnceCell::new(),
                 target,
+                translate_key,
                 deliver: Box::new(deliver),
             });
             let installed = install(tap);
@@ -92,7 +98,7 @@ unsafe extern "C-unwind" fn on_event(
         // SAFETY: for real event types macOS passes a valid event for the duration of the call.
         _ => to_raw(kind, unsafe { event.as_ref() }),
     };
-    if let Some(input) = raw.and_then(|raw| Input::from_raw(raw, tap.target)) {
+    if let Some(input) = raw.and_then(|raw| Input::from_raw(raw, tap.target, tap.translate_key)) {
         (tap.deliver)(input, Instant::now());
     }
     event.as_ptr()

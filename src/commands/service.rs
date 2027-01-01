@@ -139,7 +139,10 @@ fn keys_from_env(config: &Config) -> Vec<(&'static str, &'static str)> {
     let cloud = config.asr.engine == EngineKind::Cloud;
     [
         (cloud, &secrets::CLOUD_ASR),
-        (config.polish.enabled, &secrets::POLISH),
+        (
+            config.polish.enabled || config.translate.enabled,
+            &secrets::POLISH,
+        ),
     ]
     .into_iter()
     .filter(|(in_use, _)| *in_use)

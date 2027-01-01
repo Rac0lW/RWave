@@ -5,6 +5,7 @@ macOS-first, CLI-first voice dictation & speech-to-text tool written in Rust.
 - **Local ASR**: [TinyASR](https://github.com/dkaraush/tinyasr) (pure Rust), plus **SenseVoice-Small** and **Qwen3-ASR-0.6B** through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
 - **Cloud ASR**: OpenAI-compatible `/v1/audio/transcriptions`
 - **Optional LLM Polish**: OpenAI-compatible `/v1/chat/completions`
+- **Optional Translation**: tap an extra key while recording to get the text in another language; off by default
 - **Global Hotkey**: Option key hybrid mode (tap to toggle, hold >400ms push-to-talk)
 - **Audio UX**: 99% system output ducking with crash-safe recovery + start/stop sound cues: a built-in chime, any macOS system sound or your own audio file
 - **Service Mode**: foreground `rwasr listen` or a macOS `LaunchAgent` in the background, both controlled with `rwasr toggle` and `rwasr status`
@@ -16,7 +17,7 @@ Needs macOS on Apple Silicon and a current stable Rust toolchain. The build down
 
 ```sh
 cargo install --path .
-rwasr init                # engine, model, hotkey; then optional polish, sounds, login start
+rwasr init                # engine, model, hotkey; then optional polish, translation, sounds, login start
 rwasr permissions         # ask macOS for what is missing
 rwasr doctor              # permissions, devices, models
 rwasr listen              # tap right Option to start/stop, or hold it to talk
@@ -121,6 +122,32 @@ API keys, for polish and for cloud ASR, are looked up in this order:
 
 A proxy, a local server or any other host never gets a key from step 4. Use one of the first three for those.
 
+## Translation
+
+Translation is off until you turn it on. Then a tap of an extra key during a recording, right Shift by default, switches translation on for that recording, and another tap switches it off again. The next recording starts without it.
+
+```sh
+rwasr translate                     # settings, key in use, provider keys in this shell
+rwasr translate setup               # [1/4] language, [2/4] key, [3/4] provider, [4/4] API key
+rwasr translate off                 # or on
+rwasr toggle --translate            # the same as the key, for scripts and launchers
+rwasr transcribe talk.m4a --translate --to Japanese   # also for record; no setup but a key
+```
+
+```toml
+[translate]
+enabled = false
+key = "right_shift"           # left_shift, any_shift, right_command, left_command, control, other_option
+target_language = "English"   # any language, or "auto": Chinese to English, anything else to Chinese
+# system_prompt = "..."       # replaces the prompt, and with it target_language
+```
+
+The key has to be pressed and released on its own, in tap mode or while you hold Option to talk. `Shift+A`, `Cmd+Shift+S` or a click with the key down do not count. `other_option` is the Option key that does not record, so it cannot work with `hotkey.key = "any_option"`. There is no sound, as the microphone would record it: `listen` prints `translate: on (-> English)`, and `rwasr status` shows `recording [translate]`.
+
+Translation uses the `base_url`, `model`, API key, `timeout_secs` and `glossary` of `[polish]`, but polish itself can stay off. A translated recording is not polished as well. If the request fails, you get the raw transcript. The history keeps both texts and marks the entry as translated.
+
+Restart the service after a change. `rwasr doctor --check-api` tests the endpoint and key.
+
 ## Background service
 
 ```sh
@@ -147,11 +174,11 @@ cargo install --path . && rwasr service install
 A running `listen` or service also takes commands from other programs, such as a keyboard launcher:
 
 ```sh
-rwasr toggle                        # or --start, --stop, --cancel
+rwasr toggle                        # or --start, --stop, --cancel, --translate
 rwasr status --json
 ```
 
-They talk over the Unix socket `~/.local/state/rwasr/rwasr.sock`, one JSON object per line: `{"command":"toggle"}` is answered with `{"ok":true,"state":"recording","engine":"tinyasr","pid":123}`. The commands are `status`, `toggle`, `start`, `stop` and `cancel`.
+They talk over the Unix socket `~/.local/state/rwasr/rwasr.sock`, one JSON object per line: `{"command":"toggle"}` is answered with `{"ok":true,"state":"recording","engine":"tinyasr","pid":123}`. The commands are `status`, `toggle`, `start`, `stop`, `cancel` and `translate`. While the current recording is set to be translated, answers also contain `"translating":true`.
 
 ## Permissions
 
@@ -201,7 +228,7 @@ The file is plain text that only your user can read. Turn it off with `rwasr con
 
 On a terminal, shades of blue rank what is shown: ice blue for the active choice and what comes next, sky blue for names and values you have changed, a softer blue for hints, and dim slate for defaults. `rwasr config show` marks unchanged values with `# default`.
 
-Numbered lists fade in the order to follow: `▸ 1.` is the brightest and the one to do now, and each later step is a darker blue. The setup wizards number their steps the same way (`[2/6]`), and `rwasr doctor` ends with the commands that fix what it found, failures first.
+Numbered lists fade in the order to follow: `▸ 1.` is the brightest and the one to do now, and each later step is a darker blue. The setup wizards number their steps the same way (`[2/7]`), and `rwasr doctor` ends with the commands that fix what it found, failures first.
 
 Piped output has no colors. `NO_COLOR=1` or `CLICOLOR=0` turns them off on a terminal too.
 

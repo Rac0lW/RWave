@@ -1,4 +1,4 @@
-use super::usable_audio;
+use super::{translate, usable_audio};
 use crate::audio::duck;
 use crate::cli::RecordArgs;
 use crate::config::Config;
@@ -23,7 +23,7 @@ pub fn run(args: RecordArgs) -> Result<ExitCode> {
     pipeline::apply_overrides(&mut config, &args.asr);
     duck::recover_stale();
     // Loaded first, so that a missing model or key is reported before the user speaks.
-    let mut pipeline = Pipeline::new(&config)?;
+    let mut pipeline = Pipeline::new(&config, args.asr.translates())?;
 
     let (events, inbox) = mpsc::channel();
     let on_signal = events.clone();
@@ -37,9 +37,13 @@ pub fn run(args: RecordArgs) -> Result<ExitCode> {
     let with_hotkey = permissions::input_monitoring_granted();
     if with_hotkey {
         let events = events.clone();
-        hotkey::watch(config.hotkey.key, move |input, at| {
-            let _ = events.send(Event::Hotkey(input, at));
-        })?;
+        hotkey::watch(
+            config.hotkey.key,
+            config.translate_key(),
+            move |input, at| {
+                let _ = events.send(Event::Hotkey(input, at));
+            },
+        )?;
     }
 
     let recording = Recording::start(&config.audio)?;
@@ -58,13 +62,21 @@ pub fn run(args: RecordArgs) -> Result<ExitCode> {
         ways.push("the Option hotkey");
     }
     eprintln!("recording… stop with {}", ways.join(", "));
+    if let Some(usage) = translate::usage(&config).filter(|_| with_hotkey) {
+        eprintln!("{usage}");
+    }
 
+    let mut translating = args.asr.translates();
     let mut machine = Machine::already_recording(&config.hotkey);
     let cancelled = loop {
         match inbox.recv().context("lost all input sources")? {
             Event::Stop => break false,
             Event::Hotkey(input, at) => match machine.input(input, at) {
                 Some(Action::Cancel) => break true,
+                Some(Action::ToggleTranslate) => {
+                    translating = !translating;
+                    translate::announce(translating, &config.translate);
+                }
                 Some(_) => break false,
                 None => {}
             },
@@ -81,7 +93,7 @@ pub fn run(args: RecordArgs) -> Result<ExitCode> {
         return Ok(ExitCode::FAILURE);
     };
     eprintln!("transcribing…");
-    let outcome = pipeline.run(&audio)?;
+    let outcome = pipeline.run_with_translate(&audio, translating)?;
     let text = &outcome.text;
     if text.is_empty() {
         eprintln!("no speech recognized");

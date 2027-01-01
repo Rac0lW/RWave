@@ -35,6 +35,11 @@ pub enum Command {
         #[command(subcommand)]
         command: Option<PolishCommand>,
     },
+    /// Show, set up or switch translation with an extra key while recording
+    Translate {
+        #[command(subcommand)]
+        command: Option<TranslateCommand>,
+    },
     /// Transcribe an audio file (WAV, MP3, M4A, FLAC, OGG Vorbis)
     Transcribe(TranscribeArgs),
     /// Record once from the microphone and print the transcript
@@ -155,6 +160,18 @@ pub enum PolishCommand {
     Off,
 }
 
+#[derive(Subcommand)]
+pub enum TranslateCommand {
+    /// Show the settings, the API key in use and provider keys in this shell (the default)
+    Status,
+    /// Choose language, key and LLM provider step by step, then turn translation on
+    Setup,
+    /// Make the translate key work while recording
+    On,
+    /// Turn the translate key off
+    Off,
+}
+
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum AutostartAction {
     /// Start the service at every login
@@ -177,6 +194,9 @@ pub struct ToggleArgs {
     /// Throw the current recording away
     #[arg(long)]
     pub cancel: bool,
+    /// Switch translation of the current recording on or off; do nothing if not recording
+    #[arg(long)]
+    pub translate: bool,
 }
 
 #[derive(Subcommand)]
@@ -236,6 +256,19 @@ pub struct AsrOverrides {
     /// Skip LLM polish even if it is enabled in the config
     #[arg(long)]
     pub no_polish: bool,
+    /// Translate the transcript with the configured LLM
+    #[arg(long)]
+    pub translate: bool,
+    /// Language to translate to, e.g. `Japanese`, or `auto` for Chinese <-> English. Implies
+    /// --translate
+    #[arg(long, value_name = "LANGUAGE", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub to: Option<String>,
+}
+
+impl AsrOverrides {
+    pub fn translates(&self) -> bool {
+        self.translate || self.to.is_some()
+    }
 }
 
 #[derive(Args)]
@@ -404,5 +437,7 @@ mod tests {
         assert!(Cli::try_parse_from(["rwasr", "toggle"]).is_ok());
         assert!(Cli::try_parse_from(["rwasr", "toggle", "--start"]).is_ok());
         assert!(Cli::try_parse_from(["rwasr", "toggle", "--start", "--stop"]).is_err());
+        assert!(Cli::try_parse_from(["rwasr", "toggle", "--translate"]).is_ok());
+        assert!(Cli::try_parse_from(["rwasr", "toggle", "--translate", "--stop"]).is_err());
     }
 }

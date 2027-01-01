@@ -1,4 +1,4 @@
-use crate::config::{PolishConfig, PolishPreset};
+use crate::config::{PolishConfig, PolishPreset, TranslateConfig};
 use crate::http::{self, Api};
 use crate::secrets;
 use anyhow::{Context, Result, bail};
@@ -25,14 +25,37 @@ fn preset_prompt(preset: PolishPreset) -> &'static str {
     }
 }
 
-fn system_prompt(config: &PolishConfig) -> String {
-    let mut prompt = match &config.system_prompt {
+fn polish_prompt(config: &PolishConfig) -> String {
+    let prompt = match &config.system_prompt {
         Some(custom) if !custom.trim().is_empty() => custom.clone(),
         _ => format!("{RULES}\n\n{}", preset_prompt(config.preset)),
     };
-    if !config.glossary.is_empty() {
+    with_glossary(prompt, &config.glossary)
+}
+
+fn translate_prompt(config: &TranslateConfig, glossary: &[String]) -> String {
+    let prompt = if let Some(custom) = config.custom_prompt() {
+        custom.to_owned()
+    } else {
+        let task = if config.is_auto() {
+            "Translate the speech naturally: if it is in Chinese, translate it into natural English; otherwise translate it into natural Simplified Chinese.".to_owned()
+        } else {
+            format!(
+                "Translate the speech into natural {}.",
+                config.target_language
+            )
+        };
+        format!(
+            "{RULES}\n\n{task} Remove filler words, stutters and false starts. Keep names, numbers, code identifiers and technical terms accurate."
+        )
+    };
+    with_glossary(prompt, glossary)
+}
+
+fn with_glossary(mut prompt: String, glossary: &[String]) -> String {
+    if !glossary.is_empty() {
         prompt.push_str("\n\nPreferred spellings when these terms occur: ");
-        prompt.push_str(&config.glossary.join(", "));
+        prompt.push_str(&glossary.join(", "));
     }
     prompt
 }
@@ -53,7 +76,10 @@ struct Message {
     content: Option<String>,
 }
 
+/// Rewrites transcripts with an LLM, to clean them up or to translate them.
 pub struct Polisher {
+    /// For messages.
+    task: &'static str,
     api: Result<Api>,
     model: String,
     prompt: String,
@@ -61,17 +87,28 @@ pub struct Polisher {
 
 impl Polisher {
     pub fn new(config: &PolishConfig) -> Self {
+        Self::with_prompt(config, "polish", polish_prompt(config))
+    }
+
+    /// Translates through the endpoint of `polish`, which need not be enabled.
+    pub fn for_translate(polish: &PolishConfig, translate: &TranslateConfig) -> Self {
+        let prompt = translate_prompt(translate, &polish.glossary);
+        Self::with_prompt(polish, "translation", prompt)
+    }
+
+    fn with_prompt(config: &PolishConfig, task: &'static str, prompt: String) -> Self {
         let key =
             secrets::resolve_for_url(&secrets::POLISH, &config.base_url, config.api_key.as_ref())
                 .map(|(key, _)| key);
         Self {
+            task,
             api: Api::new(
                 &config.base_url,
                 key,
                 Duration::from_secs(config.timeout_secs),
             ),
             model: config.model.clone(),
-            prompt: system_prompt(config),
+            prompt,
         }
     }
 
@@ -81,7 +118,9 @@ impl Polisher {
             return None;
         }
         self.polish(raw)
-            .inspect_err(|e| tracing::warn!("polish failed, using the raw transcript: {e:#}"))
+            .inspect_err(|e| {
+                tracing::warn!("{} failed, using the raw transcript: {e:#}", self.task);
+            })
             .ok()
     }
 
@@ -118,9 +157,10 @@ mod tests {
 
     fn polisher(url: &str, timeout: Duration) -> Polisher {
         Polisher {
+            task: "polish",
             api: Api::new(url, Some(Secret("test-key".into())), timeout),
             model: "m1".into(),
-            prompt: system_prompt(&PolishConfig {
+            prompt: polish_prompt(&PolishConfig {
                 glossary: vec!["TinyASR".into()],
                 ..PolishConfig::default()
             }),
@@ -185,12 +225,39 @@ mod tests {
 
     #[test]
     fn custom_prompt_replaces_the_preset() {
-        let prompt = system_prompt(&PolishConfig {
+        let prompt = polish_prompt(&PolishConfig {
             system_prompt: Some("Pirate voice.".into()),
             glossary: vec!["Rust".into()],
             ..PolishConfig::default()
         });
         assert!(prompt.starts_with("Pirate voice.") && prompt.ends_with("Rust"));
         assert!(!prompt.contains(RULES));
+    }
+
+    #[test]
+    fn translation_prompts_follow_the_target_language() {
+        let prompt = |config: TranslateConfig| translate_prompt(&config, &["Rust".into()]);
+        let to = |language: &str| {
+            prompt(TranslateConfig {
+                target_language: language.into(),
+                ..TranslateConfig::default()
+            })
+        };
+        let japanese = to("Japanese");
+        assert!(japanese.starts_with(RULES) && japanese.ends_with("Rust"));
+        assert!(japanese.contains("into natural Japanese. Remove"));
+        let auto = to("Auto");
+        assert!(auto.contains("into natural English; otherwise"), "{auto}");
+        assert!(auto.contains("Simplified Chinese. Remove"), "{auto}");
+        let custom = prompt(TranslateConfig {
+            system_prompt: Some("To Latin.".into()),
+            ..TranslateConfig::default()
+        });
+        assert!(custom.starts_with("To Latin.") && custom.ends_with("Rust"));
+        let blank = prompt(TranslateConfig {
+            system_prompt: Some(" ".into()),
+            ..TranslateConfig::default()
+        });
+        assert!(blank.contains("into natural English."));
     }
 }

@@ -113,7 +113,7 @@ fn details(e: &HistoryEntry, theme: Theme) -> String {
         .into_iter()
         .map(|(name, value)| (name, theme.secondary(value)));
     for (name, value) in head.into_iter().chain(rest) {
-        let _ = writeln!(out, "{:<10} {value}", theme.muted(format!("{name}:")));
+        let _ = writeln!(out, "{:<11} {value}", theme.muted(format!("{name}:")));
     }
     let _ = write!(out, "\n{}\n", e.text);
     if e.raw_text != e.text {
@@ -133,6 +133,9 @@ fn metadata(e: &HistoryEntry) -> Vec<(&'static str, String)> {
     fields.push(("audio", seconds(e.duration_ms)));
     fields.push(("took", seconds(e.elapsed_ms)));
     fields.push(("polished", if e.polished { "yes" } else { "no" }.into()));
+    if e.translated {
+        fields.push(("translated", "yes".into()));
+    }
     fields
 }
 
@@ -295,6 +298,21 @@ mod tests {
             .collect();
         assert_eq!(back, entries);
         assert_eq!(render(&[], ExportFormat::Json, false).unwrap(), "[]\n");
+    }
+
+    #[test]
+    fn translations_are_marked() {
+        let mut entries = sample();
+        let plain = serde_json::to_string(&entries[0]).unwrap();
+        assert!(!plain.contains("translated"), "{plain}");
+        assert!(!details(&entries[0], PLAIN).contains("translated"));
+        entries[0].translated = true;
+        assert!(details(&entries[0], PLAIN).contains("translated: yes\n"));
+        let md = render(&entries, ExportFormat::Md, false).unwrap();
+        assert_eq!(md.matches("polished: yes, translated: yes*").count(), 1);
+        let json = render(&entries, ExportFormat::Json, false).unwrap();
+        let back: Vec<HistoryEntry> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, entries);
     }
 
     #[test]

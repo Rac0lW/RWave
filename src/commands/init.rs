@@ -1,4 +1,4 @@
-use super::{api_key, confirm, model, permissions, polish, print_next, select, sign};
+use super::{api_key, confirm, model, permissions, polish, print_next, select, sign, translate};
 use crate::asr;
 use crate::audio::cue::{self, Cue, CueSpec};
 use crate::catalog::{self, Model, PACKS, Pack};
@@ -123,16 +123,38 @@ pub fn run() -> Result<()> {
     }
 
     header(3);
-    choose_cues(&mut file)?;
+    let wanted = confirm(
+        "Translate on demand, with an extra key while recording?",
+        file.config.translate.enabled,
+    )?;
+    if wanted {
+        translate::ask_language(&mut file)?;
+        translate::ask_key(&mut file)?;
+        if enabled {
+            eprintln!(
+                "{}",
+                theme.secondary("translation uses the provider and key chosen for polish")
+            );
+        } else {
+            let change = translate::ask_llm(&mut file, |title| {
+                eprintln!("{}", theme.secondary(title));
+            })?;
+            keychain.push((&secrets::POLISH, change));
+        }
+    }
+    file.set("translate.enabled", &wanted.to_string())?;
 
     header(4);
+    choose_cues(&mut file)?;
+
+    header(5);
     let service = Service::current();
     let autostart = confirm(
         "Run dictation in the background and start it at login?",
         service.autostart().ok().flatten().unwrap_or(true),
     )?;
 
-    header(5);
+    header(6);
     let guided = confirm(
         "Sign rwasr with a local certificate and set up missing macOS permissions now?",
         true,
@@ -188,10 +210,11 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
-const STEPS: [(&str, &str, bool); 6] = [
+const STEPS: [(&str, &str, bool); 7] = [
     ("Speech recognition", "engine and model", true),
     ("Hotkey", "key and mode", true),
     ("LLM polish", "provider, API key and style", false),
+    ("Translation", "on demand, with an extra key", false),
     ("Cue sounds", "start, stop and cancel", false),
     ("Login auto-start", "the background service", false),
     (

@@ -17,12 +17,14 @@ const PRESETS: [(&str, &str); 4] = [
 ];
 const PROMPT_WINS: &str = "polish.system_prompt is set and replaces the style";
 
+pub const NO_KEY: &str = "no API key yet: choose a provider and key";
+
 pub fn run(command: PolishCommand) -> Result<()> {
     match command {
         PolishCommand::Status => status(&Config::load()?),
         PolishCommand::Setup => setup(),
-        PolishCommand::On => switch(true),
-        PolishCommand::Off => switch(false),
+        PolishCommand::On => switch("polish", true, setup_step(NO_KEY)),
+        PolishCommand::Off => switch("polish", false, setup_step(NO_KEY)),
     }
 }
 
@@ -38,25 +40,56 @@ pub fn lacks_key(config: &Config) -> bool {
 fn status(config: &Config) -> Result<()> {
     let theme = Theme::stdout();
     let polish = &config.polish;
-    let row = |name: &str, value: String| println!("{:<10} {value}", theme.secondary(name));
-    row(
-        "polish:",
-        if polish.enabled {
-            theme.focus("on").to_string()
-        } else {
-            theme.muted("off").to_string()
-        },
-    );
-    let provider = providers::for_url(&polish.base_url).map_or("custom", |p| p.name);
-    row("provider:", theme.primary(provider).to_string());
-    row("base_url:", theme.primary(&polish.base_url).to_string());
-    row("model:", theme.primary(&polish.model).to_string());
+    row("polish:", on_or_off(polish.enabled));
+    endpoint_rows(config);
     let preset = config.get("polish.preset")?;
     let preset = preset.as_ref().and_then(|v| v.as_str()).unwrap_or_default();
     row("preset:", theme.primary(preset).to_string());
     if has_custom_prompt(polish) {
         row("", theme.warn(PROMPT_WINS).to_string());
     }
+    key_rows(config);
+    let detected = print_detected();
+    let next = if polish.enabled && lacks_key(config) {
+        Some(setup_step("polish is on, but has no API key"))
+    } else if !polish.enabled && detected {
+        Some(setup_step("use one of these keys for polish"))
+    } else if detected {
+        Some(setup_step("change the provider, key or style"))
+    } else {
+        None
+    };
+    print!("{}", theme.checklist("Next", next.as_slice()));
+    Ok(())
+}
+
+pub fn row(name: &str, value: impl std::fmt::Display) {
+    println!("{:<10} {value}", Theme::stdout().secondary(name));
+}
+
+pub fn on_or_off(on: bool) -> String {
+    let theme = Theme::stdout();
+    if on {
+        theme.focus("on").to_string()
+    } else {
+        theme.muted("off").to_string()
+    }
+}
+
+pub fn endpoint_rows(config: &Config) {
+    let theme = Theme::stdout();
+    let polish = &config.polish;
+    row("provider:", theme.primary(provider_name(config)));
+    row("base_url:", theme.primary(&polish.base_url));
+    row("model:", theme.primary(&polish.model));
+}
+
+pub fn provider_name(config: &Config) -> &'static str {
+    providers::for_url(&config.polish.base_url).map_or("custom", |p| p.name)
+}
+
+pub fn key_rows(config: &Config) {
+    let theme = Theme::stdout();
     let key = secrets::resolve(&POLISH, config);
     row(
         "api key:",
@@ -73,7 +106,11 @@ fn status(config: &Config) -> Result<()> {
                 .to_string(),
         );
     }
+}
 
+/// Lists the provider keys in this shell, masked. Returns whether there are any.
+pub fn print_detected() -> bool {
+    let theme = Theme::stdout();
     let detected = providers::detect_in_env();
     if !detected.is_empty() {
         println!("\n{}", theme.secondary("Provider keys in this shell"));
@@ -86,17 +123,7 @@ fn status(config: &Config) -> Result<()> {
             );
         }
     }
-    let next = if polish.enabled && lacks_key(config) {
-        Some(setup_step("polish is on, but has no API key"))
-    } else if !polish.enabled && !detected.is_empty() {
-        Some(setup_step("use one of these keys for polish"))
-    } else if !detected.is_empty() {
-        Some(setup_step("change the provider, key or style"))
-    } else {
-        None
-    };
-    print!("{}", theme.checklist("Next", next.as_slice()));
-    Ok(())
+    !detected.is_empty()
 }
 
 fn has_custom_prompt(config: &PolishConfig) -> bool {
@@ -104,21 +131,24 @@ fn has_custom_prompt(config: &PolishConfig) -> bool {
     prompt.is_some_and(|p| !p.trim().is_empty())
 }
 
-fn switch(on: bool) -> Result<()> {
+/// Turns `polish` or `translate`, which share the API key, on or off. `setup` is the step to take
+/// if there is no key.
+pub fn switch(section: &str, on: bool, setup: NextStep) -> Result<()> {
     let path = paths::config_file();
     let mut file = ConfigFile::open(&path)?;
     let state = if on { "on" } else { "off" };
-    let changed = file.config.polish.enabled != on;
+    let key = format!("{section}.enabled");
+    let changed = file.config.get(&key)? != Some(on.into());
     if changed {
-        file.set("polish.enabled", &on.to_string())?;
+        file.set(&key, &on.to_string())?;
         file.save(&path)?;
-        eprintln!("polish is now {state}");
+        eprintln!("{section} is now {state}");
     } else {
-        eprintln!("polish is already {state}");
+        eprintln!("{section} is already {state}");
     }
     let mut next = Vec::new();
     if on && lacks_key(&file.config) {
-        next.push(setup_step("no API key yet: choose a provider and key"));
+        next.push(setup);
     }
     if changed {
         next.extend(restart_step());
@@ -173,7 +203,7 @@ pub fn ask(file: &mut ConfigFile, header: impl Fn(usize, usize, &str)) -> Result
     Ok(keychain)
 }
 
-fn choose_provider(file: &mut ConfigFile) -> Result<()> {
+pub fn choose_provider(file: &mut ConfigFile) -> Result<()> {
     let detected = providers::detect_in_env();
     let hint = |provider: &Provider| {
         let found = detected.iter().find(|d| d.provider == provider);
