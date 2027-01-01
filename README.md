@@ -1,6 +1,10 @@
-# rwasr
+<p align="center">
+  <img src="assets/icon.svg" alt="rwasr icon" width="128" height="128" />
+</p>
 
-macOS-first, CLI-first voice dictation & speech-to-text tool written in Rust.
+<h1 align="center">rwasr</h1>
+
+<p align="center">macOS-first, CLI-first voice dictation &amp; speech-to-text tool written in Rust.</p>
 
 - **Local ASR**: [TinyASR](https://github.com/dkaraush/tinyasr) (pure Rust), plus **SenseVoice-Small** and **Qwen3-ASR-0.6B** through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
 - **Cloud ASR**: OpenAI-compatible `/v1/audio/transcriptions`

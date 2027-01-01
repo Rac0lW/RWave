@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="160" y1="96" x2="864" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1426"/>
+      <stop offset="100%" stop-color="#060C18"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="512" y1="64" x2="512" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#273652"/>
+      <stop offset="100%" stop-color="#141F33"/>
+    </linearGradient>
+    <linearGradient id="opt" x1="258" y1="398" x2="526" y2="626" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#70DCFF"/>
+      <stop offset="100%" stop-color="#4BCBFF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Apple macOS squircle (flat edges with smooth continuous corners) -->
+  <path
+    d="M 328 64
+       H 696
+       C 818 64, 879 64, 919.5 104.5
+       C 960 145, 960 206, 960 328
+       V 696
+       C 960 818, 960 879, 919.5 919.5
+       C 879 960, 818 960, 696 960
+       H 328
+       C 206 960, 145 960, 104.5 919.5
+       C 64 879, 64 818, 64 696
+       V 328
+       C 64 206, 64 145, 104.5 104.5
+       C 145 64, 206 64, 328 64 Z"
+    fill="url(#bg)"
+    stroke="url(#rim)"
+    stroke-width="6"
+  />
+
+  <!-- Option key glyph (⌥) — L1 luminous ice blue -->
+  <g stroke="url(#opt)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 258 398 H 342 L 444 626 H 526"/>
+    <path d="M 438 398 H 526"/>
+  </g>
+
+  <!-- Stepped blue concentric soundwave arcs (L2 -> L3 -> L4) -->
+  <g stroke-width="40" stroke-linecap="round">
+    <!-- Inner arc: vivid sky blue -->
+    <path d="M 588 446 A 98 98 0 0 1 588 578" stroke="#00AFFF"/>
+    <!-- Middle arc: medium azure -->
+    <path d="M 638 390 A 172 172 0 0 1 638 634" stroke="#0074E8"/>
+    <!-- Outer arc: muted steel blue -->
+    <path d="M 688 332 A 246 246 0 0 1 688 692" stroke="#3B639E"/>
+  </g>
+</svg>
