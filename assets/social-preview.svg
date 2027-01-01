@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" fill="none">
+  <defs>
+    <linearGradient id="canvas" x1="0" y1="0" x2="1280" y2="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#091120"/>
+      <stop offset="55%" stop-color="#060C18"/>
+      <stop offset="100%" stop-color="#040811"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="310" cy="320" r="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00AFFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#00AFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cardBg" x1="150" y1="150" x2="420" y2="490" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E1A30"/>
+      <stop offset="100%" stop-color="#070E1C"/>
+    </linearGradient>
+    <linearGradient id="cardRim" x1="286" y1="152" x2="286" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2F4468"/>
+      <stop offset="100%" stop-color="#152238"/>
+    </linearGradient>
+    <linearGradient id="opt" x1="258" y1="398" x2="526" y2="626" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#70DCFF"/>
+      <stop offset="100%" stop-color="#4BCBFF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Canvas background -->
+  <rect width="1280" height="640" fill="url(#canvas)"/>
+  <rect width="1280" height="640" fill="url(#glow)"/>
+
+  <!-- Top stepped blue accent bar -->
+  <rect x="0" y="0" width="1280" height="3" fill="#182742"/>
+  <rect x="0" y="0" width="420" height="3" fill="#00AFFF"/>
+  <rect x="0" y="0" width="160" height="3" fill="#5FD7FF"/>
+
+  <!-- Left: RWave squircle icon -->
+  <g transform="translate(118, 152) scale(0.328125)">
+    <path
+      d="M 328 64
+         H 696
+         C 818 64, 879 64, 919.5 104.5
+         C 960 145, 960 206, 960 328
+         V 696
+         C 960 818, 960 879, 919.5 919.5
+         C 879 960, 818 960, 696 960
+         H 328
+         C 206 960, 145 960, 104.5 919.5
+         C 64 879, 64 818, 64 696
+         V 328
+         C 64 206, 64 145, 104.5 104.5
+         C 145 64, 206 64, 328 64 Z"
+      fill="url(#cardBg)"
+      stroke="url(#cardRim)"
+      stroke-width="8"
+    />
+    <g stroke="url(#opt)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M 258 398 H 342 L 444 626 H 526"/>
+      <path d="M 438 398 H 526"/>
+    </g>
+    <g stroke-width="40" stroke-linecap="round">
+      <path d="M 588 446 A 98 98 0 0 1 588 578" stroke="#00AFFF"/>
+      <path d="M 638 390 A 172 172 0 0 1 638 634" stroke="#0074E8"/>
+      <path d="M 688 332 A 246 246 0 0 1 688 692" stroke="#3B639E"/>
+    </g>
+  </g>
+
+  <!-- Right: Typography & feature pills -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Helvetica Neue', sans-serif">
+    <text x="510" y="255" font-size="92" font-weight="700" letter-spacing="-2" fill="#F0F7FF">RWave</text>
+    <text x="512" y="316" font-size="29" font-weight="500" fill="#70DCFF">Offline-first macOS voice dictation CLI in Rust</text>
+    <text x="512" y="362" font-size="22" font-weight="400" fill="#8BA8CE">Tap or hold Option to dictate anywhere. Fast local ASR, 99% audio ducking,</text>
+    <text x="512" y="394" font-size="22" font-weight="400" fill="#8BA8CE">optional LLM polish, and one-key translation.</text>
+
+    <!-- Stepped blue feature pills -->
+    <g font-size="18" font-weight="600">
+      <rect x="512" y="432" width="114" height="38" rx="19" fill="#102542" stroke="#5FD7FF" stroke-width="1.5"/>
+      <text x="569" y="457" text-anchor="middle" fill="#70DCFF">TinyASR</text>
+
+      <rect x="640" y="432" width="146" height="38" rx="19" fill="#0F213B" stroke="#00AFFF" stroke-width="1.5"/>
+      <text x="713" y="457" text-anchor="middle" fill="#3CC4FF">SenseVoice</text>
+
+      <rect x="800" y="432" width="146" height="38" rx="19" fill="#0D1D34" stroke="#0074E8" stroke-width="1.5"/>
+      <text x="873" y="457" text-anchor="middle" fill="#4BA3FF">Qwen3-ASR</text>
+
+      <rect x="960" y="432" width="170" height="38" rx="19" fill="#0B182C" stroke="#3B639E" stroke-width="1.5"/>
+      <text x="1045" y="457" text-anchor="middle" fill="#8AB2E6">LLM &amp; Translate</text>
+    </g>
+  </g>
+</svg>

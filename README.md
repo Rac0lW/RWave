@@ -1,58 +1,95 @@
 <p align="center">
-  <img src="assets/icon.svg" alt="rwasr icon" width="128" height="128" />
+  <img src="assets/icon.svg" alt="RWave icon" width="128" height="128" />
 </p>
 
-<h1 align="center">rwasr</h1>
+<h1 align="center">RWave (<code>rwave</code>)</h1>
 
-<p align="center">macOS-first, CLI-first voice dictation &amp; speech-to-text tool written in Rust.</p>
+<p align="center">
+  <strong>Offline-first voice dictation &amp; speech-to-text CLI for macOS, written in Rust.</strong>
+</p>
 
-- **Local ASR**: [TinyASR](https://github.com/dkaraush/tinyasr) (pure Rust), plus **SenseVoice-Small** and **Qwen3-ASR-0.6B** through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
-- **Cloud ASR**: OpenAI-compatible `/v1/audio/transcriptions`
-- **Optional LLM Polish**: OpenAI-compatible `/v1/chat/completions`
-- **Optional Translation**: tap an extra key while recording to get the text in another language; off by default
-- **Global Hotkey**: Option key hybrid mode (tap to toggle, hold >400ms push-to-talk)
-- **Audio UX**: 99% system output ducking with crash-safe recovery + start/stop sound cues: a built-in chime, any macOS system sound or your own audio file
-- **Service Mode**: foreground `rwasr listen` or a macOS `LaunchAgent` in the background, both controlled with `rwasr toggle` and `rwasr status`
-- **History**: every dictation is kept locally, searchable and exportable
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-00AFFF.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-0074E8.svg" alt="macOS Apple Silicon" />
+  <img src="https://img.shields.io/badge/rust-2024%20edition-3B639E.svg" alt="Rust 2024" />
+</p>
+
+<p align="center">
+  <strong>English</strong> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="README.ja.md">日本語</a>
+</p>
+
+---
+
+**RWave** (`rwave`) turns your macOS `Option` key into a fast, private, system-wide voice input tool — no Electron, no heavy GUI, and no cloud account required. Dictate locally with **TinyASR**, **SenseVoice-Small**, or **Qwen3-ASR-0.6B**, or plug in any OpenAI-compatible API for cloud ASR, LLM cleanup, and one-key translation.
+
+## Highlights
+
+- **Local Offline ASR**: [TinyASR](https://github.com/dkaraush/tinyasr) (pure Rust, ~35 MB per language pack), plus **SenseVoice-Small** (multilingual Chinese/English/Cantonese/Japanese/Korean with punctuation & ITN) and **Qwen3-ASR-0.6B** via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
+- **Cloud ASR**: any OpenAI-compatible `/v1/audio/transcriptions` endpoint
+- **Global Option Hotkey**: hybrid mode — tap to toggle recording, or hold (>400 ms) for push-to-talk; `Option + other keys` shortcuts never misfire
+- **Clean Audio UX**: 99% system output volume ducking with crash-safe recovery + customizable cue sounds (built-in chime, any macOS system sound, or your own audio file)
+- **Safe Paste at Cursor**: saves and restores every clipboard item, avoids clipboard-history clutter, and respects Secure Input / app switches
+- **Optional LLM Polish**: OpenAI-compatible `/v1/chat/completions` with safe provider auto-detection (DeepSeek, OpenAI, DashScope/Qwen, Moonshot/Kimi, SiliconFlow, OpenRouter, Groq, Gemini) and macOS Keychain storage
+- **Opt-in Hotkey Translation**: tap an extra key (right Shift by default) while recording to translate that dictation into any language, with an audible on/off cue
+- **CLI & Background Service**: foreground `rwave listen`, macOS `LaunchAgent` background service with login auto-start, local self-signed code signing (keeps permissions across rebuilds), and Unix socket IPC (`rwave toggle` / `rwave status`)
+- **Local History**: every dictation is stored locally in `history.jsonl` with search, copy, and export (`json`, `jsonl`, `csv`, `md`, `txt`)
 
 ## Quick start
 
-Needs macOS on Apple Silicon and a current stable Rust toolchain. The build downloads the prebuilt sherpa-onnx library.
+Requires **macOS on Apple Silicon** and a current stable Rust toolchain (`rustc >= 1.90`). The default build downloads the prebuilt `sherpa-onnx` static library.
 
 ```sh
+# Install directly from GitHub
+cargo install --git https://github.com/Rac0lW/RWave
+
+# Or from a local checkout
+git clone https://github.com/Rac0lW/RWave.git && cd RWave
 cargo install --path .
-rwasr init                # engine, model, hotkey; then optional polish, translation, sounds, login start
-rwasr permissions         # ask macOS for what is missing
-rwasr doctor              # permissions, devices, models
-rwasr listen              # tap right Option to start/stop, or hold it to talk
 ```
 
-Other entry points:
+Then run the guided setup:
 
 ```sh
-rwasr transcribe talk.m4a --json
-rwasr record --polish | pbcopy      # transcript on stdout, status on stderr
-rwasr model pull en-es-it-pt        # HF_ENDPOINT selects a mirror
-rwasr polish setup                  # LLM cleanup: provider, API key, style
+rwave init                # engine, model, hotkey; then optional polish, translation, sounds, login start
+rwave permissions         # ask macOS for missing Microphone, Input Monitoring & Accessibility permissions
+rwave doctor              # verify permissions, devices, models and next steps
+rwave listen              # tap right Option to start/stop, or hold it to talk
 ```
 
-## Engines
+Other everyday commands:
+
+```sh
+rwave transcribe talk.m4a --json
+rwave record --polish | pbcopy                        # transcript on stdout, status on stderr
+rwave record --translate --to Japanese                # one-off translation
+rwave model pull sensevoice-small                     # pull a local model
+rwave polish setup                                    # guided LLM cleanup setup
+rwave translate setup                                 # guided hotkey translation setup
+```
+
+## ASR engines
 
 | `asr.engine` | Model | Download | Languages |
 | --- | --- | --- | --- |
-| `tinyasr` (default) | `zh`, `en-es-it-pt`, … | 30-40 MB each | see `rwasr model list` |
-| `sensevoice` | `sensevoice-small` | 163 MB | Chinese, Cantonese, English, Japanese, Korean |
-| `qwen3-asr` | `qwen3-asr-0.6b` | 879 MB | many, always detected automatically |
-| `cloud` | any OpenAI-compatible API | - | depends on the service |
+| `tinyasr` (default) | `zh`, `en-es-it-pt`, `ja`, `ko`, … | 30–40 MB each | 30+ language packs (`rwave model list`) |
+| `sensevoice` | `sensevoice-small` | 163 MB | Chinese, Cantonese, English, Japanese, Korean (mixed speech + punctuation + ITN) |
+| `qwen3-asr` | `qwen3-asr-0.6b` | 879 MB | Multilingual with automatic language detection & hotwords |
+| `cloud` | any OpenAI-compatible API | — | Depends on the service |
 
 ```sh
-rwasr model pull sensevoice-small
-rwasr model use sensevoice-small    # also sets asr.engine
+rwave model pull sensevoice-small
+rwave model use sensevoice-small    # also switches asr.engine
 ```
 
-`sensevoice-small` uses the official multilingual int8 export (`2024-07-17`) with punctuation, ITN, and automatic language detection across zh/en/ja/ko/yue. Both sherpa-onnx models come from GitHub; set `RWASR_GITHUB_MIRROR` (or `GITHUB_PROXY`) to prepend a mirror prefix such as `https://mirror.example/https://github.com/…`.
+`sensevoice-small` uses the official multilingual int8 export (`2024-07-17`) with punctuation, ITN, and automatic language detection across `zh`/`en`/`ja`/`ko`/`yue`.
 
-Optional settings and their defaults:
+Mirrors for model downloads:
+- TinyASR (Hugging Face): `HF_ENDPOINT="https://hf-mirror.com" rwave model pull zh`
+- SenseVoice / Qwen3-ASR (GitHub): `RWAVE_GITHUB_MIRROR="https://mirror.example/https://github.com/..." rwave model pull sensevoice-small` (also accepts `GITHUB_PROXY`)
+
+Optional engine settings and defaults:
 
 ```toml
 [asr.sensevoice]
@@ -71,42 +108,46 @@ provider = "cpu"
 # model_dir = "~/models/qwen3-asr"
 ```
 
-`cargo install --path . --no-default-features` builds without sherpa-onnx, leaving `tinyasr` and `cloud`.
+Build without `sherpa-onnx` (pure Rust `tinyasr` + `cloud` only):
+
+```sh
+cargo install --path . --no-default-features
+```
 
 ## Sounds
 
 ```sh
-rwasr cue list                      # default, none, and the macOS system sounds
-rwasr cue test Pop                  # or start, stop, cancel, translate, or an audio file
-rwasr cue set start Pop
-rwasr cue set stop ~/Sounds/done.wav
-rwasr cue set cancel none
-rwasr cue set translate Tink        # translation switched while recording
+rwave cue list                      # default, none, and all macOS system sounds
+rwave cue test Pop                  # or start, stop, cancel, translate, or an audio file
+rwave cue set start Pop
+rwave cue set stop ~/Sounds/done.wav
+rwave cue set cancel none
+rwave cue set translate Tink        # cue played when toggling translation while recording
 ```
 
 ```toml
 [audio]
-cue_sounds = true       # false turns all cues off
+cue_sounds = true           # false turns all cues off
 start_cue = "default"
 stop_cue = "default"
-cancel_cue = "default"  # also plays when a dictation fails
-translate_cue = "default"  # up for on, down for off; another sound plays for both
-cue_volume = 1.0        # 0.0 to 2.0
+cancel_cue = "default"      # also plays when a dictation fails
+translate_cue = "default"   # rising chime for on, falling for off; custom sound plays for both
+cue_volume = 1.0            # 0.0 to 2.0
 ```
 
-Audio files can be WAV, AIFF, MP3, M4A, FLAC or OGG Vorbis. A file that is missing or unreadable is replaced by the default cue. Recording starts only after the start cue has ended, so a short sound such as `Pop` works best there. Silence at the end of a sound is skipped, and sounds are cut off after 3 seconds.
+Audio files can be WAV, AIFF, MP3, M4A, FLAC, or OGG Vorbis. Missing or unreadable files fall back to the built-in chime. Trailing silence is trimmed automatically, and sounds are capped at 3 seconds.
 
-For the translate cue the output volume comes back for a moment, and the microphone ignores what it hears until the cue has ended. Pause for the cue, and choose a short sound: words spoken over it are lost. With `none`, recording goes on without a gap.
+For the translate cue, output volume lifts briefly while the microphone gates out the cue so you hear it clearly without leaking it into the transcript. Choose a short sound (such as `default` or `Tink`), or set `translate_cue = "none"` for zero gap.
 
 ## LLM polish
 
 ```sh
-rwasr polish                        # settings, key in use, provider keys in this shell
-rwasr polish setup                  # [1/3] provider, [2/3] API key, [3/3] style
-rwasr polish off                    # or on
+rwave polish                        # settings, key in use, provider keys detected in this shell
+rwave polish setup                  # [1/3] provider, [2/3] API key, [3/3] style
+rwave polish off                    # or on
 ```
 
-`setup` knows these services, and takes any other OpenAI-compatible API as a custom one:
+`setup` includes presets for these providers (plus any custom OpenAI-compatible API):
 
 | Provider | Environment variable | Used only for |
 | --- | --- | --- |
@@ -119,149 +160,135 @@ rwasr polish off                    # or on
 | Groq | `GROQ_API_KEY` | `api.groq.com` |
 | Google Gemini | `GEMINI_API_KEY` | `generativelanguage.googleapis.com` |
 
-Providers whose variable is set in the current shell are listed first, and `setup` offers to copy that key into the Keychain, where the background service can read it. rwasr reads only its own process environment, never shell profiles, `.env` files or credentials of other programs. It shows keys masked, and a detected key never turns polish on by itself.
+Providers whose variable is set in the current shell are listed first with masked previews, and `setup` offers to import that key into the macOS Keychain so the background service can use it safely. `rwave` only inspects its own process environment — never shell profiles, `.env` files, or other tools' credentials — and never enables polish without your confirmation.
 
-API keys, for polish and for cloud ASR, are looked up in this order:
+API key lookup order (for both polish and cloud ASR):
 
-1. `RWASR_POLISH_API_KEY` or `RWASR_ASR_API_KEY`
-2. the macOS Keychain
+1. `RWAVE_POLISH_API_KEY` / `RWAVE_ASR_API_KEY`
+2. macOS Keychain
 3. `config.toml`
-4. the provider's variable from the table, if `base_url` is an `https://` URL on one of its hosts
+4. The provider's environment variable from the table above — **only** when `base_url` is an `https://` URL on that provider's official host
 
-A proxy, a local server or any other host never gets a key from step 4. Use one of the first three for those.
+Custom proxies and local servers never receive third-party provider keys from step 4.
 
 ## Translation
 
-Translation is off until you turn it on. Then a tap of an extra key during a recording, right Shift by default, switches translation on for that recording, and another tap switches it off again. The next recording starts without it.
+Translation is **off by default**. Once enabled, a solo tap of an extra key during any recording (right Shift by default) switches that recording to translation mode; tapping it again switches back off. Each new recording starts as normal dictation.
 
 ```sh
-rwasr translate                     # settings, key in use, provider keys in this shell
-rwasr translate setup               # [1/4] language, [2/4] key, [3/4] provider, [4/4] API key
-rwasr translate off                 # or on
-rwasr toggle --translate            # the same as the key, for scripts and launchers
-rwasr transcribe talk.m4a --translate --to Japanese   # also for record; no setup but a key
+rwave translate                     # settings, key in use, provider keys in this shell
+rwave translate setup               # [1/4] language, [2/4] key, [3/4] provider, [4/4] API key
+rwave translate off                 # or on
+rwave toggle --translate            # same as the key, for scripts and launchers
+rwave transcribe talk.m4a --translate --to Japanese   # also works with `rwave record`
 ```
 
 ```toml
 [translate]
 enabled = false
 key = "right_shift"           # left_shift, any_shift, right_command, left_command, control, other_option
-target_language = "English"   # any language, or "auto": Chinese to English, anything else to Chinese
-# system_prompt = "..."       # replaces the prompt, and with it target_language
+target_language = "English"   # any language, or "auto" (Chinese <-> English)
+# system_prompt = "..."       # replaces the built-in translation prompt
 ```
 
-The key has to be pressed and released on its own, in tap mode or while you hold Option to talk. `Shift+A`, `Cmd+Shift+S` or a click with the key down do not count. `other_option` is the Option key that does not record, so it cannot work with `hotkey.key = "any_option"`. The [translate cue](#sounds) tells on from off, `listen` prints `translate: on (-> English)`, and `rwasr status` shows `recording [translate]`.
+The trigger key must be pressed and released alone (works in both tap mode and push-to-talk hold mode; `Shift+A`, `Cmd+Shift+S`, or mouse clicks never trigger it). Translation reuses `[polish]`'s endpoint, model, key, timeout, and glossary even when `polish.enabled = false`. On failure, it falls back to the raw transcript.
 
-Translation uses the `base_url`, `model`, API key, `timeout_secs` and `glossary` of `[polish]`, but polish itself can stay off. A translated recording is not polished as well. If the request fails, you get the raw transcript. The history keeps both texts and marks the entry as translated.
-
-Restart the service after a change. `rwasr doctor --check-api` tests the endpoint and key.
+Restart the service (`rwave service restart`) after changing settings. Use `rwave doctor --check-api` to test the endpoint and key.
 
 ## Background service
 
 ```sh
-rwasr service install               # start now and at every login
-rwasr service status
-rwasr service autostart off         # do not start at login; or on, status
-rwasr service restart               # after changing the config
-rwasr service logs -f
-rwasr service uninstall
+rwave service install               # start now and at every login
+rwave service status
+rwave service autostart off         # do not start at login; or on, status
+rwave service restart               # apply config changes
+rwave service logs -f
+rwave service uninstall
 ```
 
-`install` writes `~/Library/LaunchAgents/io.rwasr.agent.plist` for the current executable, or the one given with `--bin`. It copies `PATH`, `HOME`, `XDG_*` and `HF_ENDPOINT` into it. API keys from environment variables are not copied, so keep them in the Keychain.
+`install` writes `~/Library/LaunchAgents/io.rwave.agent.plist` and copies only harmless variables (`PATH`, `HOME`, `XDG_*`, `HF_ENDPOINT`). Shell API keys are not copied into the plist — store them in the macOS Keychain.
 
-Login start is on by default. `rwasr service install --no-autostart` installs without it, and a later `install` without that flag turns it on again. `autostart` changes only this setting of the installed LaunchAgent and reloads it if it is loaded.
+Login auto-start is on by default (`--no-autostart` installs without it; `rwave service autostart on|off|status` changes it anytime).
 
-The service needs its own macOS permissions, separate from the terminal's. `install` restarts the service, which asks for them itself, then opens the System Settings panes for those still missing and shows the binary in Finder. After an update, sign and restart in one step:
+Update, re-sign, and restart in one step:
 
 ```sh
-cargo install --path . && rwasr service install
+cargo install --path . && rwave service install
 ```
 
-`install` signs the binary if the local certificate from `rwasr sign` exists, and otherwise offers to create it. `--sign` creates it without asking, `--no-sign` skips signing.
-
-A running `listen` or service also takes commands from other programs, such as a keyboard launcher:
+Control a running `listen` or background service from scripts or keyboard launchers (such as Raycast):
 
 ```sh
-rwasr toggle                        # or --start, --stop, --cancel, --translate
-rwasr status --json
+rwave toggle                        # or --start, --stop, --cancel, --translate
+rwave status --json
 ```
 
-They talk over the Unix socket `~/.local/state/rwasr/rwasr.sock`, one JSON object per line: `{"command":"toggle"}` is answered with `{"ok":true,"state":"recording","engine":"tinyasr","pid":123}`. The commands are `status`, `toggle`, `start`, `stop`, `cancel` and `translate`. While the current recording is set to be translated, answers also contain `"translating":true`.
+Commands use the Unix socket `~/.local/state/rwave/rwave.sock` (one JSON line per request/reply): `{"command":"toggle"}` → `{"ok":true,"state":"recording","engine":"sensevoice","pid":123}` (plus `"translating":true` while translation is active).
 
-## Permissions
+## Permissions & local code signing
 
-macOS grants permissions to the terminal app that runs `rwasr`: Microphone for recording, Input Monitoring for the hotkey, Accessibility for pasting. Without Accessibility the text stays on the clipboard.
+macOS grants Microphone, Input Monitoring, and Accessibility permissions per app (your terminal for `rwave listen`, or the `rwave` binary itself for the background service). Without Accessibility, transcripts are placed on the clipboard instead of pasted.
 
 ```sh
-rwasr permissions                   # for this terminal: system dialogs, then System Settings
-rwasr permissions --for-service     # for the background service, which is restarted
-rwasr permissions --bin <path>      # only open the panes and show this binary in Finder
+rwave permissions                   # for this terminal: system dialogs + System Settings
+rwave permissions --for-service     # for the background service
+rwave permissions --bin <path>      # open Settings panes and reveal this binary in Finder
 ```
 
-The service opens the system dialogs once per build, so a restart loop does not repeat them. `rwasr listen --prompt-permissions` does the same in the foreground.
-
-### Keeping permissions across rebuilds
-
-macOS recognizes an unsigned or ad-hoc signed program by the hash of one build, so every `cargo install` loses the service's permissions. `rwasr sign` signs the binary with a self-signed certificate instead, and macOS then recognizes `io.rwasr.rwasr` signed by that certificate.
+Because macOS ties ad-hoc signed permissions to a single build hash, every `cargo install` would otherwise reset service permissions. `rwave sign` creates a reusable local self-signed certificate (`rwave Local Code Signing`) in your login keychain and signs `io.rwave.rwave` so permissions survive rebuilds:
 
 ```sh
-rwasr sign                          # --bin <path> for another binary, --identity <name> for another certificate
-rwasr sign --status
+rwave sign                          # sign this binary (creates certificate on first run)
+rwave sign --status
 ```
-
-The certificate "rwasr Local Code Signing" is created once in the login keychain, valid for 10 years. It is not marked as trusted, because neither `codesign` nor the permissions need that. Permissions given before the first signing have to be given once more. Deleting the certificate and creating a new one also starts over.
 
 ## History
 
-`listen`, `record` and `transcribe` add each text to `history.jsonl`, with the raw transcript, time, engine and, for `listen`, the active app.
+`listen`, `record`, and `transcribe` append every dictation to `history.jsonl` (permissions `0600`) with raw text, final text, timestamp, engine, translation flag, and active app.
 
 ```sh
-rwasr history                       # the latest 20, newest last
-rwasr history list --search tokio --engine cloud --since 2026-12-01 -n 0
-rwasr history show 42               # the latest without a number
-rwasr history copy 42 --raw         # the transcript from before polish
-rwasr history export -o notes.md    # json, jsonl, csv, md or txt; stdout without -o
-rwasr history clear --before 2026-01-01
+rwave history                       # latest 20 entries, newest last
+rwave history list --search tokio --engine sensevoice --since 2026-12-01 -n 0
+rwave history show 42               # latest if omitted
+rwave history copy 42 --raw         # copy pre-polish / pre-translation transcript
+rwave history export -o notes.md    # json, jsonl, csv, md, or txt (stdout without -o)
+rwave history clear --before 2026-01-01
 ```
 
 ```toml
 [history]
 enabled = true
-max_entries = 10000     # the oldest are dropped; 0 keeps everything
+max_entries = 10000     # oldest entries are pruned; 0 keeps everything
 ```
 
-The file is plain text that only your user can read. Turn it off with `rwasr config set history.enabled false`.
+## Colors & guided CLI
 
-## Colors
+On a terminal, a four-tier blue palette ranks information by attention: ice blue for the active item and next step, sky blue for names and customized values, softer blue for hints, and dim slate for defaults (`# default`).
 
-On a terminal, shades of blue rank what is shown: ice blue for the active choice and what comes next, sky blue for names and values you have changed, a softer blue for hints, and dim slate for defaults. `rwasr config show` marks unchanged values with `# default`.
-
-Numbered lists fade in the order to follow: `▸ 1.` is the brightest and the one to do now, and each later step is a darker blue. The setup wizards number their steps the same way (`[2/7]`), and `rwasr doctor` ends with the commands that fix what it found, failures first.
-
-Piped output has no colors. `NO_COLOR=1` or `CLICOLOR=0` turns them off on a terminal too.
+Numbered lists fade in execution order (`▸ 1.` brightest → `2.` → `3.` → …), matching wizard progress headers (`[2/7]`) and `rwave doctor`'s prioritized `Next steps`. Piped output, `NO_COLOR=1`, and `CLICOLOR=0` always emit plain text.
 
 ## Files
 
 | Path | Content |
 | --- | --- |
-| `~/.config/rwasr/config.toml` | Configuration |
-| `~/.local/share/rwasr/models` | Models |
-| `~/.local/share/rwasr/history.jsonl` | History |
-| `~/.local/state/rwasr` | Volume to restore after a crash, `listen` lock, control socket, service logs, which build asked for permissions |
+| `~/.config/rwave/config.toml` | Configuration |
+| `~/.local/share/rwave/models` | Downloaded ASR models |
+| `~/.local/share/rwave/history.jsonl` | Dictation history (`0600`) |
+| `~/.local/state/rwave` | Crash-safe ducking state, `listen` lock, control socket, service logs, permission prompt state |
 
-`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` are honored.
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_STATE_HOME` are honored.
 
 ## Limits
 
-- SenseVoice and Qwen3-ASR decode long audio in pieces of up to 20 seconds, cut at pauses, and return no word timings.
+- SenseVoice and Qwen3-ASR decode long audio in pause-split chunks up to 20 seconds and do not return word timestamps.
 - Ogg Opus files are not supported (Ogg Vorbis is).
-- The hotkey tap only listens, so the Escape that cancels a recording also reaches the active app.
+- The hotkey event tap is listen-only, so `Escape` while cancelling a recording also reaches the active app.
 
 ## Development
 
 ```sh
 cargo test                          # signing is tested in a throwaway keychain
-cargo test -- --include-ignored     # also those that need a desktop session, audio output and both sherpa-onnx models
+cargo test -- --include-ignored     # also runs desktop, audio output, and sherpa-onnx model tests
 cargo clippy --all-targets -- -D warnings
 cargo check --no-default-features   # without sherpa-onnx
 ```

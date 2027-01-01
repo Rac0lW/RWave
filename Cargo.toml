@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 description = "macOS-first, CLI-first offline voice dictation & speech-to-text in Rust (TinyASR, SenseVoice, Qwen3-ASR)"
+repository = "https://github.com/Rac0lW/RWave"
 readme = "README.md"
 keywords = ["macos", "asr", "dictation", "speech-to-text", "cli"]
 categories = ["command-line-utilities", "multimedia::audio"]
