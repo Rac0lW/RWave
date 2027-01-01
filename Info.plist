@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>io.rwasr.rwasr</string>
+	<string>io.rwave.rwave</string>
 	<key>CFBundleName</key>
-	<string>rwasr</string>
+	<string>rwave</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>rwasr records your voice to transcribe it.</string>
+	<string>rwave records your voice to transcribe it.</string>
 </dict>
 </plist>

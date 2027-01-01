@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-const SERVICE: &str = "rwasr";
+const SERVICE: &str = "rwave";
 
 /// Where a credential may come from: the config key doubles as the Keychain account name.
 pub struct SecretSpec {
@@ -16,12 +16,12 @@ pub struct SecretSpec {
 
 pub const CLOUD_ASR: SecretSpec = SecretSpec {
     key: "asr.cloud.api_key",
-    env: "RWASR_ASR_API_KEY",
+    env: "RWAVE_ASR_API_KEY",
     endpoint: |c| (c.asr.cloud.base_url.as_str(), c.asr.cloud.api_key.as_ref()),
 };
 pub const POLISH: SecretSpec = SecretSpec {
     key: "polish.api_key",
-    env: "RWASR_POLISH_API_KEY",
+    env: "RWAVE_POLISH_API_KEY",
     endpoint: |c| (c.polish.base_url.as_str(), c.polish.api_key.as_ref()),
 };
 
@@ -169,11 +169,11 @@ mod tests {
     fn precedence_is_specific_env_then_keychain_then_file_then_provider_env() {
         let env = [
             ("OPENAI_API_KEY", "general"),
-            ("RWASR_POLISH_API_KEY", "own"),
+            ("RWAVE_POLISH_API_KEY", "own"),
         ];
         assert_eq!(
             pick(OPENAI, &env, Some("kc"), Some("file")),
-            Some(("own".into(), Source::Env("RWASR_POLISH_API_KEY")))
+            Some(("own".into(), Source::Env("RWAVE_POLISH_API_KEY")))
         );
         assert_eq!(
             pick(OPENAI, &env[..1], Some("kc"), Some("file")),
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn blank_values_are_skipped() {
-        let env = [("RWASR_POLISH_API_KEY", " "), ("OPENAI_API_KEY", " ")];
+        let env = [("RWAVE_POLISH_API_KEY", " "), ("OPENAI_API_KEY", " ")];
         assert_eq!(
             pick(OPENAI, &env, Some(""), Some("file\n")),
             Some(("file".into(), Source::ConfigFile))

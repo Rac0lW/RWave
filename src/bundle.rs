@@ -12,7 +12,7 @@ const RELEASE: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/a
 
 /// Download address, behind the GitHub mirror from the environment if there is one.
 pub fn url(bundle: &Bundle) -> Result<String> {
-    let mirror = ["RWASR_GITHUB_MIRROR", "GITHUB_PROXY"]
+    let mirror = ["RWAVE_GITHUB_MIRROR", "GITHUB_PROXY"]
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())
         .find(|value| !value.trim().is_empty());
@@ -211,7 +211,7 @@ mod tests {
             &[("../evil", FILE, b"x")],
             &[("top/../../evil", FILE, b"x")],
             &[("top/a/../../../evil", FILE, b"x")],
-            &[("/tmp/rwasr-evil", FILE, b"x")],
+            &[("/tmp/rwave-evil", FILE, b"x")],
             &[("top/..", DIR, b"")],
             &[("top/link", EntryType::Symlink, b"")],
             &[("top/link", EntryType::Link, b"")],
@@ -229,7 +229,7 @@ mod tests {
             assert_eq!(names(&models), [""; 0], "{entries:?}");
             assert_eq!(names(root.path()), ["models"], "{entries:?}");
         }
-        assert!(!Path::new("/tmp/rwasr-evil").exists());
+        assert!(!Path::new("/tmp/rwave-evil").exists());
     }
 
     #[test]

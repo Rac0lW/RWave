@@ -18,7 +18,7 @@ impl Api {
         Ok(Self {
             client: Client::builder()
                 .timeout(timeout)
-                .user_agent(concat!("rwasr/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("rwave/", env!("CARGO_PKG_VERSION")))
                 .build()?,
             base_url,
             key,

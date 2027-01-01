@@ -38,12 +38,12 @@ fn main() -> std::process::ExitCode {
     };
     let cli = cli::Cli::from_arg_matches(&command.get_matches()).unwrap_or_else(|e| e.exit());
     let default_level = match cli.verbose {
-        0 => "warn,symphonia=error,rwasr=info",
-        1 => "info,symphonia=warn,rwasr=debug",
-        _ => "debug,rwasr=trace",
+        0 => "warn,symphonia=error,rwave=info",
+        1 => "info,symphonia=warn,rwave=debug",
+        _ => "debug,rwave=trace",
     };
     let filter =
-        EnvFilter::try_from_env("RWASR_LOG").unwrap_or_else(|_| EnvFilter::new(default_level));
+        EnvFilter::try_from_env("RWAVE_LOG").unwrap_or_else(|_| EnvFilter::new(default_level));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(std::io::stderr)

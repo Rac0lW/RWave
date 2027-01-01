@@ -1,4 +1,4 @@
-//! The per-user LaunchAgent that keeps `rwasr listen` running.
+//! The per-user LaunchAgent that keeps `rwave listen` running.
 use crate::paths;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-pub const LABEL: &str = "io.rwasr.agent";
+pub const LABEL: &str = "io.rwave.agent";
 /// launchd kills a job that ignores SIGTERM after 5 seconds.
 const UNLOAD_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -333,7 +333,7 @@ impl Service {
 
     fn require_installed(&self) -> Result<()> {
         if !self.plist.is_file() {
-            bail!("the service is not installed; run `rwasr service install`");
+            bail!("the service is not installed; run `rwave service install`");
         }
         Ok(())
     }
@@ -390,7 +390,7 @@ mod tests {
 
     fn definition(dir: &Path) -> Definition {
         Definition {
-            program: "/opt/R&D <\"tools\">/it's/rwasr".into(),
+            program: "/opt/R&D <\"tools\">/it's/rwave".into(),
             environment: BTreeMap::from([
                 ("HOME".into(), "/Users/a&b".into()),
                 ("PATH".into(), "/usr/bin:/bin".into()),
@@ -419,7 +419,7 @@ esac
         Service {
             launchctl,
             domain: "gui/1".into(),
-            plist: dir.join("LaunchAgents/io.rwasr.agent.plist"),
+            plist: dir.join("LaunchAgents/io.rwave.agent.plist"),
         }
     }
 
@@ -454,7 +454,7 @@ esac
         for (key, value) in [
             ("Label", LABEL),
             ("ProgramArguments", "2"),
-            ("ProgramArguments.0", "/opt/R&D <\"tools\">/it's/rwasr"),
+            ("ProgramArguments.0", "/opt/R&D <\"tools\">/it's/rwave"),
             ("ProgramArguments.1", "listen"),
             ("RunAtLoad", "true"),
             ("KeepAlive.SuccessfulExit", "false"),
@@ -470,7 +470,7 @@ esac
 
     #[test]
     fn a_new_plist_starts_at_login_only_if_wanted() {
-        assert!(Definition::new("/bin/rwasr".into()).run_at_load);
+        assert!(Definition::new("/bin/rwave".into()).run_at_load);
         let dir = tempfile::tempdir().unwrap();
         let service = fake(dir.path());
         assert_eq!(service.autostart().unwrap(), None);
@@ -506,7 +506,7 @@ esac
         assert_eq!(service.autostart().unwrap(), Some(false));
         assert_eq!(extract(service.plist(), "Nice"), "5");
         for (key, value) in [
-            ("ProgramArguments.0", "/opt/R&D <\"tools\">/it's/rwasr"),
+            ("ProgramArguments.0", "/opt/R&D <\"tools\">/it's/rwave"),
             ("EnvironmentVariables.HOME", "/Users/a&b"),
             ("KeepAlive.SuccessfulExit", "false"),
         ] {
@@ -515,8 +515,8 @@ esac
 
         let bootstrap = format!("bootstrap gui/1 {}", service.plist().display());
         let (bootout, kickstart) = (
-            "bootout gui/1/io.rwasr.agent",
-            "kickstart gui/1/io.rwasr.agent",
+            "bootout gui/1/io.rwave.agent",
+            "kickstart gui/1/io.rwave.agent",
         );
         service.start().unwrap();
         assert_eq!(calls(dir.path()), [&*bootstrap, kickstart]);
@@ -572,7 +572,7 @@ esac
             ("XDG_DATA_HOME", ""),
             ("HF_ENDPOINT", "https://hf.example"),
             ("OPENAI_API_KEY", "sk-secret"),
-            ("RWASR_ASR_API_KEY", "sk-secret"),
+            ("RWAVE_ASR_API_KEY", "sk-secret"),
         ];
         let kept = environment(vars.into_iter().map(|(k, v)| (k.into(), v.into())));
         let names: Vec<_> = kept.keys().map(String::as_str).collect();
@@ -597,14 +597,14 @@ esac
         assert_eq!(calls(dir.path()), [&*bootstrap]);
         assert_eq!(service.status().unwrap().job.unwrap().pid, Some(42));
         service.start().unwrap();
-        assert_eq!(calls(dir.path()), ["kickstart gui/1/io.rwasr.agent"]);
+        assert_eq!(calls(dir.path()), ["kickstart gui/1/io.rwave.agent"]);
         service.restart().unwrap();
         assert_eq!(
             calls(dir.path()),
-            ["bootout gui/1/io.rwasr.agent", &bootstrap]
+            ["bootout gui/1/io.rwave.agent", &bootstrap]
         );
         assert!(service.uninstall().unwrap());
-        assert_eq!(calls(dir.path()), ["bootout gui/1/io.rwasr.agent"]);
+        assert_eq!(calls(dir.path()), ["bootout gui/1/io.rwave.agent"]);
         assert!(!service.status().unwrap().installed);
     }
 
@@ -622,7 +622,7 @@ esac
 
     #[test]
     fn job_status_is_parsed() {
-        let printed = "gui/501/io.rwasr.agent = {\n\tactive count = 0\n\tstate = spawn scheduled\n\tlast exit code = 1\n\tsub = {\n\t\tstate = other\n\t}\n}\n";
+        let printed = "gui/501/io.rwave.agent = {\n\tactive count = 0\n\tstate = spawn scheduled\n\tlast exit code = 1\n\tsub = {\n\t\tstate = other\n\t}\n}\n";
         let job = Job::parse(printed);
         assert_eq!(job.state.as_deref(), Some("spawn scheduled"));
         assert_eq!((job.pid, job.last_exit.as_deref()), (None, Some("1")));

@@ -22,7 +22,7 @@ impl TinyAsrEngine {
     pub fn load(config: &TinyAsrConfig, dir: &Path) -> Result<Self> {
         let configured = catalog::find(&config.model).with_context(|| {
             format!(
-                "unknown TinyASR model `{}` (see `rwasr model list`)",
+                "unknown TinyASR model `{}` (see `rwave model list`)",
                 config.model
             )
         })?;
@@ -217,7 +217,7 @@ mod tests {
         let e = TinyAsrEngine::load(&TinyAsrConfig::default(), dir.path())
             .err()
             .unwrap();
-        assert!(e.to_string().contains("rwasr model pull zh"), "{e}");
+        assert!(e.to_string().contains("rwave model pull zh"), "{e}");
     }
 
     #[test]

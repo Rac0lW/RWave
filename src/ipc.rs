@@ -1,4 +1,4 @@
-//! Control socket of a running `rwasr listen`: one JSON object per line in each direction.
+//! Control socket of a running `rwave listen`: one JSON object per line in each direction.
 use crate::paths;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ const TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_LINE: u64 = 4096;
 
 pub fn socket_path() -> PathBuf {
-    paths::state_dir().join("rwasr.sock")
+    paths::state_dir().join("rwave.sock")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,16 +181,16 @@ pub fn request(path: &Path, command: Command) -> Result<Option<Reply>> {
     };
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
-    send_line(&stream, &Request { command }).context("asking the running rwasr")?;
+    send_line(&stream, &Request { command }).context("asking the running rwave")?;
     let mut line = String::new();
     BufReader::new(&stream)
         .read_line(&mut line)
-        .context("the running rwasr did not answer")?;
+        .context("the running rwave did not answer")?;
     if line.is_empty() {
-        bail!("the running rwasr hung up without an answer");
+        bail!("the running rwave hung up without an answer");
     }
     let reply = serde_json::from_str(&line)
-        .with_context(|| format!("unexpected answer from the running rwasr: {}", line.trim()))?;
+        .with_context(|| format!("unexpected answer from the running rwave: {}", line.trim()))?;
     Ok(Some(reply))
 }
 

@@ -20,7 +20,7 @@ pub fn run(command: CueCommand) -> Result<()> {
 }
 
 fn parse(text: &str) -> Result<CueSpec> {
-    CueSpec::parse(text).context("not a usable cue; `rwasr cue list` shows the choices")
+    CueSpec::parse(text).context("not a usable cue; `rwave cue list` shows the choices")
 }
 
 fn listing(config: &AudioConfig, theme: Theme) -> String {
@@ -77,7 +77,7 @@ fn listing(config: &AudioConfig, theme: Theme) -> String {
         }
     }
     let hint = format!(
-        "An audio file works too: `rwasr cue set start ~/Sounds/ding.wav` (WAV, AIFF, MP3, M4A, FLAC, OGG Vorbis).\n\
+        "An audio file works too: `rwave cue set start ~/Sounds/ding.wav` (WAV, AIFF, MP3, M4A, FLAC, OGG Vorbis).\n\
          Recording starts after the start cue has ended. Sounds are cut off after {} seconds.",
         MAX_LENGTH.as_secs()
     );
@@ -88,7 +88,7 @@ fn listing(config: &AudioConfig, theme: Theme) -> String {
     out
 }
 
-const CUES_OFF: &str = "Cues are turned off: `rwasr config set audio.cue_sounds true`";
+const CUES_OFF: &str = "Cues are turned off: `rwave config set audio.cue_sounds true`";
 
 fn seconds(length: Duration) -> String {
     format!("{:.2} s", length.as_secs_f64())

@@ -60,7 +60,7 @@ fn fix(command: impl Into<String>, about: &'static str) -> Option<NextStep> {
     Some((command.into(), about))
 }
 
-/// Exits non-zero if something rwasr cannot work without is broken.
+/// Exits non-zero if something rwave cannot work without is broken.
 pub fn run(check_api: bool) -> Result<ExitCode> {
     let mut report = Report {
         theme: Theme::stdout(),
@@ -76,7 +76,7 @@ pub fn run(check_api: bool) -> Result<ExitCode> {
         Ok(config) => {
             report.ok(
                 "Config",
-                "defaults (no config file; `rwasr init` creates one)",
+                "defaults (no config file; `rwave init` creates one)",
             );
             config
         }
@@ -84,7 +84,7 @@ pub fn run(check_api: bool) -> Result<ExitCode> {
             report.fail(
                 "Config",
                 format!("{e:#}"),
-                fix("rwasr config edit", "repair the config file"),
+                fix("rwave config edit", "repair the config file"),
             );
             Config::default()
         }
@@ -111,7 +111,7 @@ pub fn run(check_api: bool) -> Result<ExitCode> {
 fn permissions(config: &Config, report: &mut Report) {
     let allow = || {
         fix(
-            "rwasr permissions",
+            "rwave permissions",
             "allow what is missing for this terminal",
         )
     };
@@ -167,7 +167,7 @@ fn code_signature(report: &mut Report) {
         Ok(signature) => report.warn(
             "Code signature",
             format!("{signature}: the service loses its permissions with every rebuild"),
-            fix("rwasr sign", "keep permissions across rebuilds"),
+            fix("rwave sign", "keep permissions across rebuilds"),
         ),
         Err(e) => report.warn("Code signature", format!("{e:#}"), None),
     }
@@ -256,12 +256,12 @@ fn engine(config: &Config, report: &mut Report) {
 }
 
 fn pull(id: &str) -> Option<NextStep> {
-    fix(format!("rwasr model pull {id}"), "download the model")
+    fix(format!("rwave model pull {id}"), "download the model")
 }
 
 fn store_cloud_key() -> Option<NextStep> {
     fix(
-        "rwasr config set --keychain asr.cloud.api_key",
+        "rwave config set --keychain asr.cloud.api_key",
         "store the cloud ASR key",
     )
 }
@@ -273,7 +273,7 @@ fn daemon(report: &mut Report) {
         let installed = service.plist().is_file();
         installed.then(|| {
             (
-                "rwasr service restart".into(),
+                "rwave service restart".into(),
                 "start the background service anew",
             )
         })
@@ -303,7 +303,7 @@ fn polish_setup(config: &Config, report: &mut Report) {
         let found = found.join(", ");
         return report.ok(
             "Polish",
-            format!("off; {found} detected in this shell, `rwasr polish setup` can use it"),
+            format!("off; {found} detected in this shell, `rwave polish setup` can use it"),
         );
     }
     let target = format!("on, `{}` at {}", polish.model, polish.base_url);
@@ -406,15 +406,15 @@ mod tests {
             failures: Vec::new(),
             warnings: Vec::new(),
         };
-        report.warn("a", "", fix("rwasr permissions", "x"));
+        report.warn("a", "", fix("rwave permissions", "x"));
         report.warn("b", "", None);
-        report.warn("c", "", fix("rwasr permissions", "x"));
-        report.warn("d", "", fix("rwasr sign", "x"));
-        report.fail("e", "", fix("rwasr model pull zh", "x"));
+        report.warn("c", "", fix("rwave permissions", "x"));
+        report.warn("d", "", fix("rwave sign", "x"));
+        report.fail("e", "", fix("rwave model pull zh", "x"));
         let commands: Vec<_> = report.next_steps().into_iter().map(|(c, _)| c).collect();
         assert_eq!(
             commands,
-            ["rwasr model pull zh", "rwasr permissions", "rwasr sign"]
+            ["rwave model pull zh", "rwave permissions", "rwave sign"]
         );
     }
 }

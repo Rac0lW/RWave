@@ -269,7 +269,7 @@ mod tests {
             e.to_string()
         };
         let e = sensevoice(SenseVoiceConfig::default());
-        assert!(e.contains("rwasr model pull sensevoice-small"), "{e}");
+        assert!(e.contains("rwave model pull sensevoice-small"), "{e}");
         let e = sensevoice(SenseVoiceConfig {
             language: "fr".into(),
             ..SenseVoiceConfig::default()
@@ -284,7 +284,7 @@ mod tests {
             .err()
             .unwrap()
             .to_string();
-        assert!(e.contains("rwasr model pull qwen3-asr-0.6b"), "{e}");
+        assert!(e.contains("rwave model pull qwen3-asr-0.6b"), "{e}");
     }
 
     /// English, a pause and Chinese, repeated past the length of one chunk.
@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs `rwasr model pull sensevoice-small`"]
+    #[ignore = "needs `rwave model pull sensevoice-small`"]
     fn sensevoice_transcribes_chinese_and_english() {
         let config = SenseVoiceConfig::default();
         let mut engine = SenseVoiceEngine::load(&config, &paths::models_dir()).unwrap();
@@ -327,7 +327,7 @@ mod tests {
 
     /// The model picks simplified or traditional characters as it likes; 早上九 is both.
     #[test]
-    #[ignore = "needs both `rwasr model pull qwen3-asr-0.6b` and `sensevoice-small`"]
+    #[ignore = "needs both `rwave model pull qwen3-asr-0.6b` and `sensevoice-small`"]
     fn qwen3_asr_transcribes_chinese_and_english() {
         let config = Qwen3AsrConfig::default();
         let mut engine = Qwen3AsrEngine::load(&config, &paths::models_dir()).unwrap();

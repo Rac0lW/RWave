@@ -80,7 +80,7 @@ pub fn start_and_guide(service: &Service) -> Result<()> {
     service.restart()?;
     let Some(report) = wait_for_report(&file, None) else {
         eprintln!(
-            "the service has not reported its permissions; see `rwasr service status` and `rwasr service logs`"
+            "the service has not reported its permissions; see `rwave service status` and `rwave service logs`"
         );
         return Ok(());
     };
@@ -90,7 +90,7 @@ pub fn start_and_guide(service: &Service) -> Result<()> {
     }
     guide(&report.missing, Some(&report.build.path))?;
     if !std::io::stdin().is_terminal() {
-        eprintln!("\nthen run `rwasr service restart`");
+        eprintln!("\nthen run `rwave service restart`");
         return Ok(());
     }
     if !confirm("Restart the service to apply the changes?", true)? {
@@ -102,11 +102,11 @@ pub fn start_and_guide(service: &Service) -> Result<()> {
         Some(report) => {
             let names: Vec<_> = report.missing.iter().map(|p| p.name()).collect();
             eprintln!(
-                "still missing: {}. `rwasr permissions --for-service` starts over",
+                "still missing: {}. `rwave permissions --for-service` starts over",
                 names.join(", ")
             );
         }
-        None => eprintln!("restarted; `rwasr service status` shows whether it stays up"),
+        None => eprintln!("restarted; `rwave service status` shows whether it stays up"),
     }
     Ok(())
 }

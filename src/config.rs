@@ -489,7 +489,7 @@ impl Config {
         match found {
             Some(value) => Ok(Some(value.clone())),
             None if OPTIONAL_KEYS.contains(&key) => Ok(None),
-            None => bail!("unknown config key `{key}` (see `rwasr config show`)"),
+            None => bail!("unknown config key `{key}` (see `rwave config show`)"),
         }
     }
 

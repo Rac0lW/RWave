@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 pub fn run() -> Result<()> {
     if !std::io::stdin().is_terminal() {
-        bail!("`rwasr init` needs a terminal; use `rwasr config set` in scripts");
+        bail!("`rwave init` needs a terminal; use `rwave config set` in scripts");
     }
     let path = paths::config_file();
     // Answers are written at the end, so leaving the wizard changes nothing.
@@ -23,7 +23,7 @@ pub fn run() -> Result<()> {
     let theme = Theme::stderr();
     eprintln!(
         "{}  {}",
-        theme.focus("rwasr setup"),
+        theme.focus("rwave setup"),
         theme.secondary("nothing is saved before the last question")
     );
     for (i, (title, about, required)) in STEPS.into_iter().enumerate() {
@@ -156,7 +156,7 @@ pub fn run() -> Result<()> {
 
     header(6);
     let guided = confirm(
-        "Sign rwasr with a local certificate and set up missing macOS permissions now?",
+        "Sign rwave with a local certificate and set up missing macOS permissions now?",
         true,
     )?;
 
@@ -165,7 +165,7 @@ pub fn run() -> Result<()> {
     for (spec, change) in &keychain {
         if let Err(e) = change.apply(spec) {
             tracing::warn!(
-                "{e:#}; `rwasr config set --keychain {}` tries again",
+                "{e:#}; `rwave config set --keychain {}` tries again",
                 spec.key
             );
         }
@@ -191,20 +191,20 @@ pub fn run() -> Result<()> {
 
     let mut next: Vec<NextStep> = Vec::new();
     if let (Some(model), false) = (model, ready) {
-        let command = format!("rwasr model pull {}", model.id());
+        let command = format!("rwave model pull {}", model.id());
         next.push((command, "download the model"));
     }
     next.push((
-        "rwasr doctor".into(),
+        "rwave doctor".into(),
         "check permissions, devices and models",
     ));
     next.push(match (autostart, start) {
-        (true, true) => ("rwasr service status".into(), "see the running service"),
+        (true, true) => ("rwave service status".into(), "see the running service"),
         (true, false) => (
-            "rwasr service restart".into(),
+            "rwave service restart".into(),
             "start dictation in the background",
         ),
-        (false, _) => ("rwasr listen".into(), "start dictation in this terminal"),
+        (false, _) => ("rwave listen".into(), "start dictation in this terminal"),
     });
     print_next(&next);
     Ok(())

@@ -28,7 +28,7 @@ pub struct DuckState {
     pub original_volume: f32,
     pub ducked_volume: f32,
     pub muted_fallback: bool,
-    /// The rwasr process that is recording.
+    /// The rwave process that is recording.
     pub pid: u32,
 }
 
@@ -51,7 +51,7 @@ impl DuckGuard {
         if let Ok(Some(state)) = read_state(&path)
             && owner_is_alive(state.pid)
         {
-            tracing::debug!("another rwasr process is already ducking the output");
+            tracing::debug!("another rwave process is already ducking the output");
             return None;
         }
         recover_stale();
@@ -82,7 +82,7 @@ pub fn restore_own() {
     }
 }
 
-/// Restores what a crashed or killed rwasr left ducked.
+/// Restores what a crashed or killed rwave left ducked.
 pub fn recover_stale() -> Recovery {
     recover(&state_path(), |pid| !owner_is_alive(pid), find_output).unwrap_or_else(|e| {
         tracing::warn!("cannot restore the output volume after a crash: {e:#}");
@@ -94,12 +94,12 @@ fn find_output(uid: &str) -> Option<OutputDevice> {
     OutputDevice::by_uid(uid)
 }
 
-/// Whether another running rwasr process has this id. Process ids get reused, so the executable's
+/// Whether another running rwave process has this id. Process ids get reused, so the executable's
 /// name must match too.
 fn owner_is_alive(pid: u32) -> bool {
     pid != std::process::id()
         && crate::platform::macos::process_path(pid)
-            .is_some_and(|path| path.file_name() == Some("rwasr".as_ref()))
+            .is_some_and(|path| path.file_name() == Some("rwave".as_ref()))
 }
 
 fn read_state(path: &Path) -> Result<Option<DuckState>> {
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn dead_and_reused_pids_are_not_owners() {
-        assert!(!owner_is_alive(1), "launchd is not rwasr");
+        assert!(!owner_is_alive(1), "launchd is not rwave");
         assert!(!owner_is_alive(u32::MAX >> 1));
     }
 

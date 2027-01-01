@@ -39,7 +39,7 @@ fn known(name: &str) -> Result<Model> {
         .map(|p| p.id)
         .collect();
     if covering.is_empty() {
-        bail!("unknown model `{name}` (see `rwasr model list`)");
+        bail!("unknown model `{name}` (see `rwave model list`)");
     }
     bail!(
         "unknown model `{name}`; it is covered by: {}",
@@ -191,7 +191,7 @@ fn activate(model: Model) -> Result<()> {
     eprintln!("using `{id}`");
     let mut next = Vec::new();
     if !model.installed(&paths::models_dir()) {
-        next.push((format!("rwasr model pull {id}"), "download the model"));
+        next.push((format!("rwave model pull {id}"), "download the model"));
     }
     next.extend(restart_step());
     print_next(&next);
@@ -220,7 +220,7 @@ fn remove(model: Model) -> Result<()> {
         Err(e) => return Err(e).with_context(|| format!("removing {}", path.display())),
     }
     if model.is_selected(&Config::load()?.asr) {
-        eprintln!("note: it is still the configured model; pick another with `rwasr model use`");
+        eprintln!("note: it is still the configured model; pick another with `rwave model use`");
     }
     Ok(())
 }

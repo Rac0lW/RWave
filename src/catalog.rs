@@ -1,4 +1,4 @@
-//! The models rwasr knows about, and what is on disk.
+//! The models rwave knows about, and what is on disk.
 use crate::config::{AsrConfig, EngineKind};
 use std::path::{Path, PathBuf};
 
@@ -101,7 +101,7 @@ pub const PACKS: &[Pack] = packs![
     "vi" 37,
 ];
 
-/// Anything `rwasr model` can manage.
+/// Anything `rwave model` can manage.
 #[derive(Clone, Copy, Debug)]
 pub enum Model {
     Pack(&'static Pack),

@@ -82,7 +82,7 @@ fn unsafe_reason(target: Option<i64>, config: &OutputConfig) -> Option<&'static 
     if permissions::secure_input_active() {
         Some("a password field has the keyboard (Secure Input)")
     } else if !permissions::accessibility_granted() {
-        Some("Accessibility permission is missing (see `rwasr doctor`)")
+        Some("Accessibility permission is missing (see `rwave doctor`)")
     } else if config.abort_on_app_switch && frontmost_pid() != target {
         Some("the active app changed")
     } else {

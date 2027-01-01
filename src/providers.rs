@@ -1,5 +1,5 @@
 //! Well-known OpenAI-compatible services. Their usual environment variables are the only foreign
-//! credentials rwasr looks at, and each one is only ever sent to the hosts of its own service.
+//! credentials rwave looks at, and each one is only ever sent to the hosts of its own service.
 use crate::config::{Secret, mask};
 use reqwest::Url;
 

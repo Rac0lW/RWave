@@ -1,4 +1,4 @@
-//! Signs rwasr with a self-signed certificate that stays the same across builds.
+//! Signs rwave with a self-signed certificate that stays the same across builds.
 //!
 //! macOS ties a permission to the program's designated requirement. For the ad-hoc signature that
 //! the linker makes, that is the hash of one particular build. With a certificate it is the bundle
@@ -7,12 +7,12 @@ use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-pub const IDENTITY: &str = "rwasr Local Code Signing";
-pub const IDENTIFIER: &str = "io.rwasr.rwasr";
+pub const IDENTITY: &str = "rwave Local Code Signing";
+pub const IDENTIFIER: &str = "io.rwave.rwave";
 const CODESIGN: &str = "/usr/bin/codesign";
 const VALID_DAYS: &str = "3650";
 /// Only guards the bundle for the moment between creating and importing it, in a private directory.
-const PASSPHRASE: &str = "rwasr";
+const PASSPHRASE: &str = "rwave";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Signature {
@@ -127,7 +127,7 @@ impl Keychain {
     fn create(&self, name: &str) -> Result<()> {
         check_name(name)?;
         // Readable only by the user, and deleted with the private key in it.
-        let dir = tempfile::Builder::new().prefix("rwasr-cert").tempdir()?;
+        let dir = tempfile::Builder::new().prefix("rwave-cert").tempdir()?;
         std::fs::write(
             dir.path().join("openssl.cnf"),
             format!(
@@ -296,11 +296,11 @@ mod tests {
         assert!(created);
         let again = keychain.find_or_create(IDENTITY).unwrap();
         assert_eq!(again, (identity.clone(), false));
-        assert_eq!(keychain.find("rwasr").unwrap(), None);
+        assert_eq!(keychain.find("rwave").unwrap(), None);
 
         // Two different programs stand in for two builds.
         let signed = ["/bin/echo", "/bin/cat"].map(|program| {
-            let bin = throwaway.dir.path().join("rwasr");
+            let bin = throwaway.dir.path().join("rwave");
             std::fs::copy(program, &bin).unwrap();
             assert!(!inspect(&bin).unwrap().is_by(&identity));
             let link = throwaway.dir.path().join("link");
@@ -321,7 +321,7 @@ mod tests {
             panic!("{signed:?}");
         };
         assert_eq!(authority.as_deref(), Some(IDENTITY));
-        assert!(designated.starts_with("identifier \"io.rwasr.rwasr\" and certificate leaf"));
+        assert!(designated.starts_with("identifier \"io.rwave.rwave\" and certificate leaf"));
     }
 
     #[test]

@@ -43,7 +43,7 @@ pub fn run(command: TranslateCommand) -> Result<()> {
 }
 
 pub fn setup_step(about: &'static str) -> NextStep {
-    ("rwasr translate setup".into(), about)
+    ("rwave translate setup".into(), about)
 }
 
 /// How to translate while recording, if the key works.
@@ -106,7 +106,7 @@ fn status(config: &Config) -> Result<()> {
 
 fn setup() -> Result<()> {
     if !std::io::stdin().is_terminal() {
-        bail!("`rwasr translate setup` needs a terminal; use `rwasr config set` in scripts");
+        bail!("`rwave translate setup` needs a terminal; use `rwave config set` in scripts");
     }
     let path = paths::config_file();
     let mut file = ConfigFile::open(&path)?;
@@ -132,7 +132,7 @@ fn setup() -> Result<()> {
     }
     let mut next: Vec<_> = restart_step().into_iter().collect();
     next.push((
-        "rwasr doctor --check-api".into(),
+        "rwave doctor --check-api".into(),
         "test the provider and the key",
     ));
     print_next(&next);
@@ -184,7 +184,7 @@ pub fn ask_key(file: &mut ConfigFile) -> Result<()> {
 pub fn ask_llm(file: &mut ConfigFile, header: impl Fn(&str)) -> Result<KeychainChange> {
     let theme = Theme::stderr();
     header("LLM provider");
-    eprintln!("{}", theme.secondary("shared with `rwasr polish`"));
+    eprintln!("{}", theme.secondary("shared with `rwave polish`"));
     let key = secrets::resolve(&POLISH, &file.config);
     if !polish::lacks_key(&file.config) {
         let model = &file.config.polish.model;

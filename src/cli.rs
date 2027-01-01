@@ -8,9 +8,9 @@ use std::path::PathBuf;
 
 /// macOS-first, CLI-first voice dictation.
 #[derive(Parser)]
-#[command(name = "rwasr", version, about, styles = theme::HELP)]
+#[command(name = "rwave", version, about, styles = theme::HELP)]
 pub struct Cli {
-    /// More log output on stderr (-v debug, -vv trace). RWASR_LOG overrides it.
+    /// More log output on stderr (-v debug, -vv trace). RWAVE_LOG overrides it.
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
     #[command(subcommand)]
@@ -67,7 +67,7 @@ pub enum Command {
     },
     /// Ask for missing macOS permissions and open their System Settings panes
     Permissions(PermissionsArgs),
-    /// Sign rwasr with a local certificate, so that its permissions survive rebuilds
+    /// Sign rwave with a local certificate, so that its permissions survive rebuilds
     Sign(SignArgs),
     /// Check permissions, devices, models and API access
     Doctor {
@@ -176,7 +176,7 @@ pub enum TranslateCommand {
 pub enum AutostartAction {
     /// Start the service at every login
     On,
-    /// Only start it with `rwasr service start`
+    /// Only start it with `rwave service start`
     Off,
     /// Show the current setting
     Status,
@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn history_lists_by_default() {
-        let parse = |args: &[&str]| Cli::try_parse_from([&["rwasr", "history"], args].concat());
+        let parse = |args: &[&str]| Cli::try_parse_from([&["rwave", "history"], args].concat());
         for args in [&[][..], &["-n", "5", "--search", "x"], &["list", "--json"]] {
             assert!(parse(args).is_ok(), "{args:?}");
         }
@@ -434,10 +434,10 @@ mod tests {
 
     #[test]
     fn toggle_accepts_one_flag_at_most() {
-        assert!(Cli::try_parse_from(["rwasr", "toggle"]).is_ok());
-        assert!(Cli::try_parse_from(["rwasr", "toggle", "--start"]).is_ok());
-        assert!(Cli::try_parse_from(["rwasr", "toggle", "--start", "--stop"]).is_err());
-        assert!(Cli::try_parse_from(["rwasr", "toggle", "--translate"]).is_ok());
-        assert!(Cli::try_parse_from(["rwasr", "toggle", "--translate", "--stop"]).is_err());
+        assert!(Cli::try_parse_from(["rwave", "toggle"]).is_ok());
+        assert!(Cli::try_parse_from(["rwave", "toggle", "--start"]).is_ok());
+        assert!(Cli::try_parse_from(["rwave", "toggle", "--start", "--stop"]).is_err());
+        assert!(Cli::try_parse_from(["rwave", "toggle", "--translate"]).is_ok());
+        assert!(Cli::try_parse_from(["rwave", "toggle", "--translate", "--stop"]).is_err());
     }
 }

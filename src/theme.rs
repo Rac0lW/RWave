@@ -1,4 +1,4 @@
-//! The blue palette of everything rwasr prints for people. Output for programs never uses it.
+//! The blue palette of everything rwave prints for people. Output for programs never uses it.
 use clap::builder::styling::{Ansi256Color, Color, Style as ClapStyle, Styles};
 use console::{Style, StyledObject};
 use dialoguer::theme::ColorfulTheme;

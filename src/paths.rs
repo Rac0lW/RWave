@@ -8,7 +8,7 @@ fn xdg(var: &str, fallback: &str) -> PathBuf {
         Some(dir) if dir.is_absolute() => dir,
         _ => std::env::home_dir().unwrap_or_default().join(fallback),
     }
-    .join("rwasr")
+    .join("rwave")
 }
 
 /// Per-user LaunchAgent definitions.

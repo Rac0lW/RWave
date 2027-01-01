@@ -29,7 +29,7 @@ pub fn run(command: PolishCommand) -> Result<()> {
 }
 
 pub fn setup_step(about: &'static str) -> NextStep {
-    ("rwasr polish setup".into(), about)
+    ("rwave polish setup".into(), about)
 }
 
 /// Whether requests would fail for want of a key.
@@ -159,7 +159,7 @@ pub fn switch(section: &str, on: bool, setup: NextStep) -> Result<()> {
 
 fn setup() -> Result<()> {
     if !std::io::stdin().is_terminal() {
-        bail!("`rwasr polish setup` needs a terminal; use `rwasr config set` in scripts");
+        bail!("`rwave polish setup` needs a terminal; use `rwave config set` in scripts");
     }
     let path = paths::config_file();
     let mut file = ConfigFile::open(&path)?;
@@ -177,7 +177,7 @@ fn setup() -> Result<()> {
     eprintln!("\npolish is on; saved {}", path.display());
     let mut next: Vec<_> = restart_step().into_iter().collect();
     next.push((
-        "rwasr doctor --check-api".into(),
+        "rwave doctor --check-api".into(),
         "test the provider and the key",
     ));
     print_next(&next);

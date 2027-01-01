@@ -21,7 +21,7 @@ pub fn run(args: &ToggleArgs) -> Result<()> {
         }
         Some(reply) => bail!("{}", reply.error.unwrap_or_else(|| "refused".into())),
         None => {
-            bail!("rwasr is not running; start `rwasr listen` or `rwasr service start`")
+            bail!("rwave is not running; start `rwave listen` or `rwave service start`")
         }
     }
 }

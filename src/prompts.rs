@@ -99,7 +99,7 @@ mod tests {
     fn a_restart_loop_asks_once_per_build() {
         let dir = tempfile::tempdir().unwrap();
         let file = ReportFile(dir.path().join("state/report.json"));
-        let bin = dir.path().join("rwasr");
+        let bin = dir.path().join("rwave");
         std::fs::write(&bin, "build 1").unwrap();
         let start = |missing: &[Permission]| {
             let build = Build::of(&bin).unwrap();

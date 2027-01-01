@@ -17,10 +17,10 @@ pub const SAMPLE_RATE: u32 = 16_000;
 #[derive(Debug, thiserror::Error)]
 pub enum AsrError {
     #[error(
-        "this rwasr was built without the `sherpa` feature, which `{0}` needs; reinstall with `cargo install --path .` (default features), or use `tinyasr` or `cloud`"
+        "this rwave was built without the `sherpa` feature, which `{0}` needs; reinstall with `cargo install --path .` (default features), or use `tinyasr` or `cloud`"
     )]
     NotBuiltIn(&'static str),
-    #[error("model `{0}` is not installed; run `rwasr model pull {0}`")]
+    #[error("model `{0}` is not installed; run `rwave model pull {0}`")]
     ModelMissing(String),
 }
 

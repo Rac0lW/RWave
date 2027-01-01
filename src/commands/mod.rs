@@ -86,7 +86,7 @@ fn restart_step() -> Option<NextStep> {
     let installed = Service::current().plist().is_file();
     installed.then(|| {
         (
-            "rwasr service restart".into(),
+            "rwave service restart".into(),
             "apply it to the background service",
         )
     })
@@ -102,7 +102,7 @@ const MIN_SAMPLES: usize = SAMPLE_RATE as usize / 5;
 /// Prepares a finished recording for the engine. `Ok(None)` means it is too short to hold speech.
 fn usable_audio(clip: RawClip) -> Result<Option<Vec<f32>>> {
     if clip.is_digital_silence() && microphone_access() == MicrophoneAccess::Blocked {
-        bail!("microphone access is denied; run `rwasr permissions`");
+        bail!("microphone access is denied; run `rwave permissions`");
     }
     let audio = clip.into_16k()?;
     Ok((audio.len() >= MIN_SAMPLES).then_some(audio))

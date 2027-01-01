@@ -45,7 +45,7 @@ fn status(bin: &Path, identity: &str) -> Result<()> {
         if signature.survives_rebuilds() {
             "survive a rebuild that is signed the same way"
         } else {
-            "are lost with every rebuild; run `rwasr sign`"
+            "are lost with every rebuild; run `rwave sign`"
         }
     );
     Ok(())
@@ -81,7 +81,7 @@ pub fn before_install(bin: &Path, required: bool) -> Result<()> {
             || std::io::stdin().is_terminal()
                 && confirm(
                     &format!(
-                        "Sign rwasr so that its permissions survive rebuilds? {}",
+                        "Sign rwave so that its permissions survive rebuilds? {}",
                         creation_question(IDENTITY)
                     ),
                     true,
@@ -90,7 +90,7 @@ pub fn before_install(bin: &Path, required: bool) -> Result<()> {
             return sign(bin, IDENTITY);
         }
         eprintln!(
-            "not signed: macOS will forget the permissions with every rebuild (`rwasr sign`)"
+            "not signed: macOS will forget the permissions with every rebuild (`rwave sign`)"
         );
         Ok(())
     };

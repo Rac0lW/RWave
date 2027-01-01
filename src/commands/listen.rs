@@ -103,7 +103,7 @@ impl Session {
 
     fn answer(&mut self, command: ipc::Command) -> Reply {
         if command == ipc::Command::Translate && !self.translate.enabled {
-            return Reply::error("translation is off; run `rwasr translate setup`");
+            return Reply::error("translation is off; run `rwave translate setup`");
         }
         let request = match command {
             ipc::Command::Status => None,
@@ -182,7 +182,7 @@ pub fn run(args: ListenArgs) -> Result<()> {
 
     // Declared after the lock, so the socket is gone before another instance can take over.
     let _socket = ipc::serve(&ipc::socket_path(), move |command| ask(&events, command))
-        .inspect_err(|e| tracing::warn!("`rwasr toggle` and `status` will not work: {e:#}"));
+        .inspect_err(|e| tracing::warn!("`rwave toggle` and `status` will not work: {e:#}"));
 
     eprintln!("ready: {}. Escape cancels, Ctrl+C quits.", usage(&config));
     let mut session = Session {
@@ -234,7 +234,7 @@ fn ask(events: &mpsc::Sender<Event>, command: ipc::Command) -> Reply {
     }
     answer
         .recv_timeout(Duration::from_secs(5))
-        .unwrap_or_else(|_| Reply::error("rwasr is busy, try again"))
+        .unwrap_or_else(|_| Reply::error("rwave is busy, try again"))
 }
 
 fn work(
@@ -301,16 +301,16 @@ fn lock_single_instance() -> Result<File> {
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let file = File::create(dir.join("listen.lock"))?;
     file.try_lock()
-        .context("another `rwasr listen` is already running")?;
+        .context("another `rwave listen` is already running")?;
     Ok(file)
 }
 
 fn check_permissions(config: &Config, ask_for_all: bool) -> Result<()> {
     let in_service = service::is_this_process();
     let (holder, setup) = if in_service {
-        (Holder::Service, "rwasr permissions --for-service")
+        (Holder::Service, "rwave permissions --for-service")
     } else {
-        (Holder::Terminal, "rwasr permissions")
+        (Holder::Terminal, "rwave permissions")
     };
     let missing = permissions::missing(config);
     let ask = std::env::current_exe()
@@ -372,7 +372,7 @@ mod tests {
     fn session() -> Session {
         Session {
             audio: AudioConfig {
-                input_device: "rwasr-test-no-such-device".into(),
+                input_device: "rwave-test-no-such-device".into(),
                 duck_percent: 0,
                 cue_sounds: false,
                 ..AudioConfig::default()
@@ -411,7 +411,7 @@ mod tests {
         let mut session = session();
         let reply = session.answer(ipc::Command::Translate);
         assert!(!reply.ok);
-        assert!(reply.error.unwrap().contains("rwasr translate setup"));
+        assert!(reply.error.unwrap().contains("rwave translate setup"));
         session.translate.enabled = true;
         let reply = session.answer(ipc::Command::Translate);
         assert!(reply.ok);

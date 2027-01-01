@@ -41,14 +41,14 @@ pub fn run(command: ServiceCommand) -> Result<()> {
         ServiceCommand::Start => {
             warn_about_foreground(&service)?;
             service.start()?;
-            eprintln!("started; `rwasr service status` shows whether it stays up");
+            eprintln!("started; `rwave service status` shows whether it stays up");
             Ok(())
         }
         ServiceCommand::Stop => {
             if service.stop()? {
                 let next = match service.autostart()? {
                     Some(true) => "at the next login",
-                    _ => "with `rwasr service start`",
+                    _ => "with `rwave service start`",
                 };
                 eprintln!("stopped; it starts again {next}");
             } else {
@@ -113,19 +113,19 @@ pub fn install(service: &Service, bin: PathBuf, start: bool, autostart: bool) ->
         if autostart {
             "on, it starts at every login"
         } else {
-            "off, it starts with `rwasr service start`"
+            "off, it starts with `rwave service start`"
         }
     );
     // A broken config file is reported by the service itself.
     for (key, env) in Config::load().map_or_else(|_| Vec::new(), |c| keys_from_env(&c)) {
         eprintln!(
-            "{env} does not reach the service; store the key with `rwasr config set --keychain {key}`"
+            "{env} does not reach the service; store the key with `rwave config set --keychain {key}`"
         );
     }
     if !start {
         let next = if autostart { ", or the next login" } else { "" };
         eprintln!(
-            "not started; it asks for its permissions at the first start: `rwasr permissions --for-service`{next}"
+            "not started; it asks for its permissions at the first start: `rwave permissions --for-service`{next}"
         );
         return Ok(());
     }
@@ -167,7 +167,7 @@ fn warn_about_foreground(service: &Service) -> Result<()> {
         && let Ok(Some(reply)) = ipc::request(&ipc::socket_path(), ipc::Command::Status)
     {
         eprintln!(
-            "note: `rwasr listen` is already running (pid {}); the service takes over once you quit it",
+            "note: `rwave listen` is already running (pid {}); the service takes over once you quit it",
             reply.pid.unwrap_or_default()
         );
     }
