@@ -153,7 +153,7 @@ mod tests {
             found.unwrap_or_else(|| panic!("{name}: {plain}"))
         };
         assert!(line("Pop").starts_with("* ") && line("Pop").ends_with(" start"));
-        assert!(line("default").starts_with("* ") && line("default").ends_with(" stop"));
+        assert!(line("default").starts_with("* ") && line("default").ends_with(" stop, translate"));
         assert!(line("Tink").starts_with("  ") && line("none").starts_with("  "));
         assert!(line("/no/such.wav").contains("cannot be used for cancel"));
         assert!(!plain.contains('\x1b'));

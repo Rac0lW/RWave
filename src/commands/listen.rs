@@ -56,9 +56,10 @@ struct Session {
 impl Session {
     fn perform(&mut self, action: Action) -> Result<()> {
         if action == Action::ToggleTranslate {
-            if self.recording.is_some() {
+            if let Some(recording) = self.recording.as_mut() {
                 self.translate_recording = !self.translate_recording;
                 translate::announce(self.translate_recording, &self.translate);
+                recording.play_translate_cue(self.translate_recording);
             }
             return Ok(());
         }

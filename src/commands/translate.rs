@@ -60,8 +60,8 @@ pub fn usage(config: &Config) -> Option<String> {
     Some(format!("tap {key} while recording to translate{goal}"))
 }
 
-/// Tells the user that translation of the current recording was switched. Without a sound, which
-/// the microphone would pick up.
+/// Tells the user that translation of the current recording was switched. The sound for it is
+/// `Recording::play_translate_cue`.
 pub fn announce(on: bool, config: &TranslateConfig) {
     if on {
         eprintln!("translate: on ({})", config.direction());

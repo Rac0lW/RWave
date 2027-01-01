@@ -247,10 +247,7 @@ fn apply_autostart(service: &Service, bin: PathBuf, on: bool, start: bool) -> Re
 }
 
 fn choose_cues(file: &mut ConfigFile) -> Result<()> {
-    let on = confirm(
-        "Play sounds for start, stop and cancel?",
-        file.config.audio.cue_sounds,
-    )?;
+    let on = confirm("Play sounds while dictating?", file.config.audio.cue_sounds)?;
     file.set("audio.cue_sounds", &on.to_string())?;
     if !on {
         return Ok(());
@@ -262,7 +259,11 @@ fn choose_cues(file: &mut ConfigFile) -> Result<()> {
     ];
     labels.extend(sounds.iter().map(|s| s.name.clone()));
     labels.push("Custom audio file...".into());
+    let translate = file.config.translate.enabled;
     for cue in Cue::ALL {
+        if cue == Cue::Translate && !translate {
+            continue;
+        }
         let configured = cue.configured(&file.config.audio).to_owned();
         let current = CueSpec::parse(&configured).unwrap_or(CueSpec::Default);
         let position = match &current {

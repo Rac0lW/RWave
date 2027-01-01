@@ -9,6 +9,7 @@ use std::time::Duration;
 
 /// Audio the ring buffer can hold while the collector thread is not scheduled.
 const RING_SECONDS: usize = 2;
+pub const COLLECT_INTERVAL: Duration = Duration::from_millis(10);
 
 pub fn device_name(device: &Device) -> String {
     match device.description() {
@@ -66,10 +67,20 @@ pub fn select_input(wanted: &str) -> Result<Device> {
     }
 }
 
+/// Empties the ring buffer, into `audio` unless muted.
+fn drain(ring: &mut rtrb::Consumer<f32>, audio: &mut Vec<f32>, muted: &AtomicBool) {
+    while let Ok(sample) = ring.pop() {
+        if !muted.load(Ordering::Acquire) {
+            audio.push(sample);
+        }
+    }
+}
+
 /// A running microphone recording.
 pub struct Capture {
     stream: Stream,
     done: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
     dropped: Arc<AtomicUsize>,
     collector: JoinHandle<Vec<f32>>,
     rate: u32,
@@ -99,22 +110,23 @@ impl Capture {
 
         let done = Arc::new(AtomicBool::new(false));
         let finished = done.clone();
+        let muted = Arc::new(AtomicBool::new(false));
+        let discard = muted.clone();
         let collector = std::thread::spawn(move || {
             let mut audio = Vec::with_capacity(rate as usize * 30);
             loop {
                 let last_round = finished.load(Ordering::Acquire);
-                while let Ok(sample) = consumer.pop() {
-                    audio.push(sample);
-                }
+                drain(&mut consumer, &mut audio, &discard);
                 if last_round {
                     return audio;
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                std::thread::sleep(COLLECT_INTERVAL);
             }
         });
         let capture = Self {
             stream,
             done,
+            muted,
             dropped,
             collector,
             rate,
@@ -124,6 +136,12 @@ impl Capture {
             return Err(e).with_context(|| format!("starting `{name}`"));
         }
         Ok(capture)
+    }
+
+    /// While muted, the microphone keeps running but what it hears is thrown away. Up to
+    /// `COLLECT_INTERVAL` of audio from before the call is treated like audio after it.
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Release);
     }
 
     /// Stops the microphone and returns what it heard at the device's rate.
@@ -189,4 +207,23 @@ where
         |e| tracing::warn!("microphone: {e}"),
         None,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn muted_audio_is_discarded_without_filling_the_ring() {
+        let (mut producer, mut consumer) = rtrb::RingBuffer::new(2);
+        let mut audio = Vec::new();
+        let muted = AtomicBool::new(false);
+        for (sample, mute) in [(1.0, false), (2.0, true), (3.0, true), (4.0, false)] {
+            muted.store(mute, Ordering::Release);
+            producer.push(sample).unwrap();
+            producer.push(sample).unwrap();
+            drain(&mut consumer, &mut audio, &muted);
+        }
+        assert_eq!(audio, [1.0, 1.0, 4.0, 4.0]);
+    }
 }

@@ -379,6 +379,7 @@ pub struct AudioConfig {
     pub start_cue: String,
     pub stop_cue: String,
     pub cancel_cue: String,
+    pub translate_cue: String,
     #[serde(
         deserialize_with = "clamped_volume",
         serialize_with = "shortest_decimal"
@@ -415,6 +416,7 @@ impl Default for AudioConfig {
             start_cue: "default".into(),
             stop_cue: "default".into(),
             cancel_cue: "default".into(),
+            translate_cue: "default".into(),
             cue_volume: 1.0,
         }
     }
@@ -901,6 +903,7 @@ mod tests {
             ("audio.start_cue", "Pop", "default"),
             ("audio.stop_cue", "~/Sounds/my stop.wav", "default"),
             ("audio.cancel_cue", "none", "default"),
+            ("audio.translate_cue", "Tink", "default"),
             ("audio.cue_volume", "0.7", "1.0"),
         ];
         for (key, text, default) in cases {

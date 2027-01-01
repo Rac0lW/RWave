@@ -137,7 +137,7 @@ pub enum CueCommand {
     List,
     /// Play a sound; without one, the start and stop cues
     Test {
-        /// `start`, `stop` or `cancel` for the configured cue, else as for `cue set`
+        /// `start`, `stop`, `cancel` or `translate` for the configured cue, else as for `cue set`
         spec: Option<String>,
     },
     /// Choose the sound of a cue

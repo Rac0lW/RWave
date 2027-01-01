@@ -200,11 +200,18 @@ fn cues_are_chosen_and_shown() {
     let home = Home::new();
     home.stdout(&["cue", "set", "start", "pop"]);
     home.stdout(&["cue", "set", "cancel", "OFF"]);
+    home.stdout(&["cue", "set", "translate", "tink"]);
     let shown: toml::Table = home.stdout(&["config", "show"]).parse().unwrap();
     assert_eq!(shown["audio"]["start_cue"].as_str(), Some("Pop"));
     assert_eq!(shown["audio"]["stop_cue"].as_str(), Some("default"));
     assert_eq!(shown["audio"]["cancel_cue"].as_str(), Some("none"));
+    assert_eq!(shown["audio"]["translate_cue"].as_str(), Some("Tink"));
     let list = home.stdout(&["cue", "list"]);
+    let tink = list.lines().find(|l| l.contains("Tink")).unwrap();
+    assert!(
+        tink.starts_with('*') && tink.ends_with("translate"),
+        "{list}"
+    );
     let pop = list.lines().find(|l| l.contains("Pop")).unwrap();
     assert!(pop.starts_with('*') && pop.ends_with("start"), "{list}");
 

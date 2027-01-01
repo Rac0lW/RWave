@@ -73,10 +73,11 @@ provider = "cpu"
 
 ```sh
 rwasr cue list                      # default, none, and the macOS system sounds
-rwasr cue test Pop                  # or start, stop, cancel, or an audio file
+rwasr cue test Pop                  # or start, stop, cancel, translate, or an audio file
 rwasr cue set start Pop
 rwasr cue set stop ~/Sounds/done.wav
 rwasr cue set cancel none
+rwasr cue set translate Tink        # translation switched while recording
 ```
 
 ```toml
@@ -85,10 +86,13 @@ cue_sounds = true       # false turns all cues off
 start_cue = "default"
 stop_cue = "default"
 cancel_cue = "default"  # also plays when a dictation fails
+translate_cue = "default"  # up for on, down for off; another sound plays for both
 cue_volume = 1.0        # 0.0 to 2.0
 ```
 
 Audio files can be WAV, AIFF, MP3, M4A, FLAC or OGG Vorbis. A file that is missing or unreadable is replaced by the default cue. Recording starts only after the start cue has ended, so a short sound such as `Pop` works best there. Silence at the end of a sound is skipped, and sounds are cut off after 3 seconds.
+
+For the translate cue the output volume comes back for a moment, and the microphone ignores what it hears until the cue has ended. Pause for the cue, and choose a short sound: words spoken over it are lost. With `none`, recording goes on without a gap.
 
 ## LLM polish
 
@@ -142,7 +146,7 @@ target_language = "English"   # any language, or "auto": Chinese to English, any
 # system_prompt = "..."       # replaces the prompt, and with it target_language
 ```
 
-The key has to be pressed and released on its own, in tap mode or while you hold Option to talk. `Shift+A`, `Cmd+Shift+S` or a click with the key down do not count. `other_option` is the Option key that does not record, so it cannot work with `hotkey.key = "any_option"`. There is no sound, as the microphone would record it: `listen` prints `translate: on (-> English)`, and `rwasr status` shows `recording [translate]`.
+The key has to be pressed and released on its own, in tap mode or while you hold Option to talk. `Shift+A`, `Cmd+Shift+S` or a click with the key down do not count. `other_option` is the Option key that does not record, so it cannot work with `hotkey.key = "any_option"`. The [translate cue](#sounds) tells on from off, `listen` prints `translate: on (-> English)`, and `rwasr status` shows `recording [translate]`.
 
 Translation uses the `base_url`, `model`, API key, `timeout_secs` and `glossary` of `[polish]`, but polish itself can stay off. A translated recording is not polished as well. If the request fails, you get the raw transcript. The history keeps both texts and marks the entry as translated.
 

@@ -19,19 +19,25 @@ pub enum Cue {
     Start,
     Stop,
     Cancel,
+    /// Translation was switched during a recording.
+    Translate,
 }
 
 /// (start Hz, end Hz, ms, level) of each consecutive tone.
 type Tone = (f32, f32, u32, f32);
 
+/// The built-in sound for switching translation off. `Cue::Translate` is the one for on.
+const TRANSLATE_OFF: &[Tone] = &[(1047.0, 784.0, 70, 0.18)];
+
 impl Cue {
-    pub const ALL: [Self; 3] = [Self::Start, Self::Stop, Self::Cancel];
+    pub const ALL: [Self; 4] = [Self::Start, Self::Stop, Self::Cancel, Self::Translate];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Start => "start",
             Self::Stop => "stop",
             Self::Cancel => "cancel",
+            Self::Translate => "translate",
         }
     }
 
@@ -45,6 +51,7 @@ impl Cue {
             Self::Start => &config.start_cue,
             Self::Stop => &config.stop_cue,
             Self::Cancel => &config.cancel_cue,
+            Self::Translate => &config.translate_cue,
         }
     }
 
@@ -53,6 +60,7 @@ impl Cue {
             Self::Start => &[(660.0, 660.0, 35, 0.22), (990.0, 990.0, 55, 0.22)],
             Self::Stop => &[(740.0, 494.0, 80, 0.16)],
             Self::Cancel => &[(330.0, 330.0, 55, 0.2), (247.0, 247.0, 75, 0.2)],
+            Self::Translate => &[(880.0, 880.0, 35, 0.22), (1320.0, 1320.0, 55, 0.22)],
         }
     }
 }
@@ -133,10 +141,10 @@ impl CueSpec {
         })
     }
 
-    /// Renders the sound as mono samples for `cue`.
-    fn render(&self, cue: Cue, rate: u32) -> Result<Vec<f32>> {
+    /// Renders the sound as mono samples. `tones` are the built-in sound.
+    fn render(&self, tones: &[Tone], rate: u32) -> Result<Vec<f32>> {
         match self {
-            Self::Default => Ok(synthesize(cue, rate)),
+            Self::Default => Ok(synthesize(tones, rate)),
             Self::Silent => Ok(Vec::new()),
             Self::System(sound) => load(&sound.path, rate),
             Self::File(text) => load(&expand_home(text), rate),
@@ -174,7 +182,7 @@ fn load(path: &Path, rate: u32) -> Result<Vec<f32>> {
 
 /// Fails if the sound cannot be rendered.
 pub fn check(spec: &CueSpec) -> Result<()> {
-    spec.render(Cue::Start, 48_000).map(drop)
+    spec.render(Cue::Start.tones(), 48_000).map(drop)
 }
 
 /// How long the sound of a file plays as a cue.
@@ -191,22 +199,22 @@ fn scale(samples: &mut [f32], volume: f32) {
     }
 }
 
-/// The samples of a configured cue. A sound that cannot be used is replaced by the built-in one.
-fn render_configured(cue: Cue, config: &AudioConfig, rate: u32) -> Vec<f32> {
+/// The samples of a configured cue. `tones` replace a sound that cannot be used.
+fn render_configured(cue: Cue, tones: &[Tone], config: &AudioConfig, rate: u32) -> Vec<f32> {
     let mut samples = CueSpec::parse(cue.configured(config))
-        .and_then(|spec| spec.render(cue, rate))
+        .and_then(|spec| spec.render(tones, rate))
         .unwrap_or_else(|e| {
             tracing::warn!("using the default {} cue: {e:#}", cue.name());
-            synthesize(cue, rate)
+            synthesize(tones, rate)
         });
     scale(&mut samples, config.cue_volume);
     samples
 }
 
-/// Renders a built-in cue as mono samples. Every tone fades in and out, so there are no clicks.
-fn synthesize(cue: Cue, rate: u32) -> Vec<f32> {
+/// Renders tones as mono samples. Every tone fades in and out, so there are no clicks.
+fn synthesize(tones: &[Tone], rate: u32) -> Vec<f32> {
     let mut out = Vec::new();
-    for &(from, to, ms, level) in cue.tones() {
+    for &(from, to, ms, level) in tones {
         let n = (rate * ms / 1000) as usize;
         let mut phase = 0.0f32;
         for i in 0..n {
@@ -223,10 +231,34 @@ fn synthesize(cue: Cue, rate: u32) -> Vec<f32> {
 /// Plays the configured sound of a cue, if cues are on, and returns when it has been heard. A cue
 /// is never worth losing a recording over, so failures are only logged.
 pub fn play_configured(cue: Cue, config: &AudioConfig) {
-    if !config.cue_sounds {
+    play_or_log(cue, cue.tones(), config);
+}
+
+/// Like `play_configured` for `Cue::Translate`, but the built-in sound tells on from off.
+pub fn play_translate(on: bool, config: &AudioConfig) {
+    play_or_log(Cue::Translate, translate_tones(on), config);
+}
+
+fn translate_tones(on: bool) -> &'static [Tone] {
+    if on {
+        Cue::Translate.tones()
+    } else {
+        TRANSLATE_OFF
+    }
+}
+
+/// Whether the config silences a cue. An unusable sound does not, as the built-in one replaces it.
+pub fn is_silent(cue: Cue, config: &AudioConfig) -> bool {
+    !config.cue_sounds
+        || config.cue_volume == 0.0
+        || matches!(CueSpec::parse(cue.configured(config)), Ok(CueSpec::Silent))
+}
+
+fn play_or_log(cue: Cue, tones: &[Tone], config: &AudioConfig) {
+    if is_silent(cue, config) {
         return;
     }
-    if let Err(e) = play(|rate| Ok(render_configured(cue, config, rate))) {
+    if let Err(e) = play(|rate| Ok(render_configured(cue, tones, config, rate))) {
         tracing::warn!("cannot play the {} cue: {e:#}", cue.name());
     }
 }
@@ -234,7 +266,7 @@ pub fn play_configured(cue: Cue, config: &AudioConfig) {
 /// Plays a sound the way `cue` would and reports any failure.
 pub fn play_spec(spec: &CueSpec, cue: Cue, volume: f32) -> Result<()> {
     play(|rate| {
-        let mut samples = spec.render(cue, rate)?;
+        let mut samples = spec.render(cue.tones(), rate)?;
         scale(&mut samples, volume);
         Ok(samples)
     })
@@ -343,7 +375,7 @@ mod tests {
             let lower = CueSpec::parse(&sound.name.to_lowercase()).unwrap();
             assert_eq!(lower, CueSpec::System(sound.clone()));
             assert_eq!(lower.to_config().unwrap(), sound.name);
-            let samples = lower.render(Cue::Start, 48_000).unwrap();
+            let samples = lower.render(Cue::Start.tones(), 48_000).unwrap();
             assert!(samples.len() <= 3 * 48_000, "{}", sound.name);
             assert!(samples.iter().any(|s| s.abs() > 0.01), "{}", sound.name);
         }
@@ -357,7 +389,15 @@ mod tests {
         for text in ["none", "Off", "NONE"] {
             assert_eq!(CueSpec::parse(text).unwrap(), CueSpec::Silent);
         }
-        assert!(render_configured(Cue::Start, &with_start_cue("off", 1.0), 48_000).is_empty());
+        assert!(
+            render_configured(
+                Cue::Start,
+                Cue::Start.tones(),
+                &with_start_cue("off", 1.0),
+                48_000
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -384,6 +424,7 @@ mod tests {
         let render = |v| {
             render_configured(
                 Cue::Start,
+                Cue::Start.tones(),
                 &with_start_cue(path.to_str().unwrap(), v),
                 48_000,
             )
@@ -424,12 +465,51 @@ mod tests {
         for path in [garbage, empty, missing] {
             let config = with_start_cue(path.to_str().unwrap(), 1.0);
             assert_eq!(
-                render_configured(Cue::Start, &config, 48_000),
-                synthesize(Cue::Start, 48_000),
+                render_configured(Cue::Start, Cue::Start.tones(), &config, 48_000),
+                synthesize(Cue::Start.tones(), 48_000),
                 "{}",
                 path.display()
             );
         }
+    }
+
+    #[test]
+    fn translate_cue_tells_on_from_off_unless_a_sound_is_chosen() {
+        let config = |spec: &str| AudioConfig {
+            translate_cue: spec.into(),
+            ..AudioConfig::default()
+        };
+        let render = |on, spec: &str| {
+            render_configured(Cue::Translate, translate_tones(on), &config(spec), 48_000)
+        };
+        assert_ne!(render(true, "default"), render(false, "default"));
+        assert_eq!(render(true, "Tink"), render(false, "Tink"));
+        assert_ne!(render(false, "Tink"), render(false, "default"));
+        assert_eq!(render(false, "NoSuchSound"), render(false, "default"));
+        assert!(render(true, "none").is_empty() && render(false, "none").is_empty());
+    }
+
+    #[test]
+    fn silent_cues_are_known_before_playing() {
+        let config = |spec: &str| AudioConfig {
+            translate_cue: spec.into(),
+            ..AudioConfig::default()
+        };
+        for spec in ["default", "Tink", "NoSuchSound"] {
+            assert!(!is_silent(Cue::Translate, &config(spec)), "{spec}");
+        }
+        assert!(is_silent(Cue::Translate, &config("none")));
+        assert!(!is_silent(Cue::Start, &config("none")));
+        let off = AudioConfig {
+            cue_sounds: false,
+            ..config("Tink")
+        };
+        assert!(is_silent(Cue::Translate, &off));
+        let volume_zero = AudioConfig {
+            cue_volume: 0.0,
+            ..config("default")
+        };
+        assert!(is_silent(Cue::Translate, &volume_zero));
     }
 
     #[test]
@@ -439,12 +519,20 @@ mod tests {
             play_configured(Cue::Start, &with_start_cue(spec, 0.2));
         }
         play_spec(&CueSpec::Default, Cue::Stop, 0.2).unwrap();
+        play_translate(true, &with_start_cue("default", 0.2));
+        play_translate(false, &with_start_cue("default", 0.2));
     }
 
     #[test]
     fn cues_are_short_quiet_and_click_free() {
-        for (cue, ms) in [(Cue::Start, 90), (Cue::Stop, 80), (Cue::Cancel, 130)] {
-            let s = synthesize(cue, 48_000);
+        for (cue, tones, ms) in [
+            ("start", Cue::Start.tones(), 90),
+            ("stop", Cue::Stop.tones(), 80),
+            ("cancel", Cue::Cancel.tones(), 130),
+            ("translate on", translate_tones(true), 90),
+            ("translate off", translate_tones(false), 70),
+        ] {
+            let s = synthesize(tones, 48_000);
             assert!(s.len().abs_diff(48 * ms) <= 2, "{cue:?}: {}", s.len());
             let peak = s.iter().fold(0f32, |m, x| m.max(x.abs()));
             assert!((0.05..0.4).contains(&peak), "{cue:?}: {peak}");
