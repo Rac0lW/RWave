@@ -102,11 +102,8 @@ fn show(config: &Config) -> Result<()> {
         "{}",
         theme.secondary(format!("# {}", paths::config_file().display()))
     );
-    for (spec, configured) in [
-        (&secrets::CLOUD_ASR, &config.asr.cloud.api_key),
-        (&secrets::POLISH, &config.polish.api_key),
-    ] {
-        let used = match secrets::resolve(spec, configured.as_ref()) {
+    for spec in [&secrets::CLOUD_ASR, &secrets::POLISH] {
+        let used = match secrets::resolve(spec, config) {
             Some((key, source)) => format!("{} from {source}", mask(&key.0)),
             None => "none".into(),
         };

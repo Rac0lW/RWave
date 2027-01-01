@@ -1,22 +1,26 @@
+use super::polish;
+use crate::asr::AsrError;
 use crate::audio::capture;
 use crate::audio::duck::{self, Output, Recovery};
 use crate::catalog::{self, Model, SUPPORT_FILES};
 use crate::codesign;
-use crate::config::{Config, EngineKind, OutputMode, Secret};
+use crate::config::{Config, EngineKind, OutputMode};
 use crate::http::{self, Api};
 use crate::platform::macos::audio_output::OutputDevice;
 use crate::platform::macos::permissions::{self, MicrophoneAccess};
 use crate::secrets::{self, SecretSpec};
 use crate::service::Service;
-use crate::theme::Theme;
-use crate::{asr, ipc, paths};
+use crate::theme::{NextStep, Theme};
+use crate::{asr, ipc, paths, providers};
 use anyhow::{Context, Result};
 use std::process::ExitCode;
 use std::time::Duration;
 
 struct Report {
-    failed: bool,
     theme: Theme,
+    /// What repairs the failures, and the warnings.
+    failures: Vec<Option<NextStep>>,
+    warnings: Vec<Option<NextStep>>,
 }
 
 impl Report {
@@ -29,22 +33,39 @@ impl Report {
             t.muted(detail)
         );
     }
-    fn warn(&self, name: &str, detail: impl std::fmt::Display) {
+    fn warn(&mut self, name: &str, detail: impl std::fmt::Display, fix: Option<NextStep>) {
         let t = self.theme;
         println!("  {}  {:<17} {detail}", t.warn("warn"), t.focus(name));
+        self.warnings.push(fix);
     }
-    fn fail(&mut self, name: &str, detail: impl std::fmt::Display) {
+    fn fail(&mut self, name: &str, detail: impl std::fmt::Display, fix: Option<NextStep>) {
         let t = self.theme;
         println!("  {}  {:<17} {detail}", t.err("FAIL"), t.focus(name));
-        self.failed = true;
+        self.failures.push(fix);
     }
+
+    /// Repairs of failures first, each command once.
+    fn next_steps(&self) -> Vec<NextStep> {
+        let mut steps: Vec<NextStep> = Vec::new();
+        for step in self.failures.iter().chain(&self.warnings).flatten() {
+            if !steps.iter().any(|(command, _)| *command == step.0) {
+                steps.push(step.clone());
+            }
+        }
+        steps
+    }
+}
+
+fn fix(command: impl Into<String>, about: &'static str) -> Option<NextStep> {
+    Some((command.into(), about))
 }
 
 /// Exits non-zero if something rwasr cannot work without is broken.
 pub fn run(check_api: bool) -> Result<ExitCode> {
     let mut report = Report {
-        failed: false,
         theme: Theme::stdout(),
+        failures: Vec::new(),
+        warnings: Vec::new(),
     };
     let path = paths::config_file();
     let config = match Config::load() {
@@ -60,36 +81,46 @@ pub fn run(check_api: bool) -> Result<ExitCode> {
             config
         }
         Err(e) => {
-            report.fail("Config", format!("{e:#}"));
+            report.fail(
+                "Config",
+                format!("{e:#}"),
+                fix("rwasr config edit", "repair the config file"),
+            );
             Config::default()
         }
     };
-    permissions(&config, &report);
-    code_signature(&report);
+    permissions(&config, &mut report);
+    code_signature(&mut report);
     audio(&config, &mut report);
     engine(&config, &mut report);
-    daemon(&report);
+    daemon(&mut report);
+    polish_setup(&config, &mut report);
     if check_api {
         apis(&config, &mut report);
     }
-    Ok(if report.failed {
-        ExitCode::FAILURE
-    } else {
+    let next = report.next_steps();
+    print!("{}", report.theme.checklist("Next steps", &next));
+    Ok(if report.failures.is_empty() {
         ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     })
 }
 
-fn permissions(config: &Config, report: &Report) {
+fn permissions(config: &Config, report: &mut Report) {
+    let allow = || {
+        fix(
+            "rwasr permissions",
+            "allow what is missing for this terminal",
+        )
+    };
     match permissions::microphone_access() {
         MicrophoneAccess::Granted => report.ok("Microphone", "allowed"),
         MicrophoneAccess::NotAskedYet => {
-            report.warn("Microphone", "macOS will ask on the first recording");
+            report.warn("Microphone", "macOS will ask on the first recording", None);
         }
         MicrophoneAccess::Blocked => {
-            report.warn(
-                "Microphone",
-                "denied for this terminal; run `rwasr permissions`",
-            );
+            report.warn("Microphone", "denied for this terminal", allow());
         }
     }
     if permissions::input_monitoring_granted() {
@@ -97,7 +128,8 @@ fn permissions(config: &Config, report: &Report) {
     } else {
         report.warn(
             "Input Monitoring",
-            "missing for this terminal, `listen` needs it; run `rwasr permissions`",
+            "missing for this terminal, `listen` needs it",
+            allow(),
         );
     }
     if permissions::accessibility_granted() {
@@ -105,7 +137,8 @@ fn permissions(config: &Config, report: &Report) {
     } else if config.output.mode == OutputMode::Paste {
         report.warn(
             "Accessibility",
-            "missing for this terminal, pasting needs it; run `rwasr permissions`",
+            "missing for this terminal, pasting needs it",
+            allow(),
         );
     } else {
         report.ok(
@@ -117,13 +150,14 @@ fn permissions(config: &Config, report: &Report) {
         report.warn(
             "Secure Input",
             "active: hotkeys and pasting are blocked until the password prompt closes",
+            None,
         );
     } else {
         report.ok("Secure Input", "inactive");
     }
 }
 
-fn code_signature(report: &Report) {
+fn code_signature(report: &mut Report) {
     let signature = std::env::current_exe()
         .map_err(Into::into)
         .and_then(|bin| codesign::inspect(&bin));
@@ -131,16 +165,17 @@ fn code_signature(report: &Report) {
         Ok(signature) if signature.survives_rebuilds() => report.ok("Code signature", signature),
         Ok(signature) => report.warn(
             "Code signature",
-            format!("{signature}: the service loses its permissions with every rebuild; run `rwasr sign`"),
+            format!("{signature}: the service loses its permissions with every rebuild"),
+            fix("rwasr sign", "keep permissions across rebuilds"),
         ),
-        Err(e) => report.warn("Code signature", format!("{e:#}")),
+        Err(e) => report.warn("Code signature", format!("{e:#}"), None),
     }
 }
 
 fn audio(config: &Config, report: &mut Report) {
     match capture::select_input(&config.audio.input_device) {
         Ok(device) => report.ok("Input device", capture::device_name(&device)),
-        Err(e) => report.fail("Input device", format!("{e:#}")),
+        Err(e) => report.fail("Input device", format!("{e:#}"), None),
     }
     match duck::recover_stale() {
         Recovery::Nothing => report.ok("Ducking state", "clean"),
@@ -151,12 +186,14 @@ fn audio(config: &Config, report: &mut Report) {
         Recovery::DeviceMissing => report.warn(
             "Ducking state",
             "a disconnected device is still ducked; reconnect it and run this again",
+            None,
         ),
         Recovery::Failed => {
             let path = duck::state_path();
             report.warn(
                 "Ducking state",
                 format!("cannot restore, see {}", path.display()),
+                None,
             );
         }
     }
@@ -169,9 +206,13 @@ fn audio(config: &Config, report: &mut Report) {
                 );
             }
             (None, Some(_)) => report.ok("Output device", "no volume control, will mute instead"),
-            (None, None) => report.warn("Output device", "no volume control, ducking is skipped"),
+            (None, None) => report.warn(
+                "Output device",
+                "no volume control, ducking is skipped",
+                None,
+            ),
         },
-        Err(e) => report.warn("Output device", format!("{e:#}")),
+        Err(e) => report.warn("Output device", format!("{e:#}"), None),
     }
 }
 
@@ -182,11 +223,12 @@ fn engine(config: &Config, report: &mut Report) {
         let ids: Vec<_> = installed.iter().map(|m| m.id()).collect();
         report.ok("Models", ids.join(", "));
     }
-    if installed.iter().any(|m| matches!(m, Model::Pack(_))) {
+    if let Some(pack) = installed.iter().find(|m| matches!(m, Model::Pack(_))) {
         for file in SUPPORT_FILES.iter().filter(|f| !dir.join(f).is_file()) {
             report.warn(
                 "Models",
-                format!("{file} is missing; pull any TinyASR model to get it"),
+                format!("{file} is missing; pulling any TinyASR model gets it"),
+                pull(pack.id()),
             );
         }
     }
@@ -201,55 +243,149 @@ fn engine(config: &Config, report: &mut Report) {
             );
         }
         Ok(_) => report.ok("ASR engine", kind.name()),
-        Err(e) => report.fail("ASR engine", format!("{e:#}")),
+        Err(e) => {
+            let fix = match e.downcast_ref() {
+                Some(AsrError::ModelMissing(id)) if Model::find(id).is_some() => pull(id),
+                _ if kind == EngineKind::Cloud => store_cloud_key(),
+                _ => None,
+            };
+            report.fail("ASR engine", format!("{e:#}"), fix);
+        }
     }
 }
 
+fn pull(id: &str) -> Option<NextStep> {
+    fix(format!("rwasr model pull {id}"), "download the model")
+}
+
+fn store_cloud_key() -> Option<NextStep> {
+    fix(
+        "rwasr config set --keychain asr.cloud.api_key",
+        "store the cloud ASR key",
+    )
+}
+
 /// Says nothing about a service that is not installed: it is optional.
-fn daemon(report: &Report) {
+fn daemon(report: &mut Report) {
+    let service = Service::current();
+    let restart = || {
+        let installed = service.plist().is_file();
+        installed.then(|| {
+            (
+                "rwasr service restart".into(),
+                "start the background service anew",
+            )
+        })
+    };
     match ipc::request(&ipc::socket_path(), ipc::Command::Status) {
         Ok(Some(reply)) => report.ok("Daemon", reply),
         Ok(None) => report.ok("Daemon", "not running"),
-        Err(e) => report.warn("Daemon", format!("{e:#}")),
+        Err(e) => report.warn("Daemon", format!("{e:#}"), restart()),
     }
-    let service = Service::current();
     match service.status() {
         Ok(status) if status.installed || status.job.is_some() => {
             report.ok("LaunchAgent", status);
         }
         Ok(_) => {}
-        Err(e) => report.warn("LaunchAgent", format!("{e:#}")),
+        Err(e) => report.warn("LaunchAgent", format!("{e:#}"), restart()),
+    }
+}
+
+fn polish_setup(config: &Config, report: &mut Report) {
+    let polish = &config.polish;
+    if !polish.enabled {
+        let detected = providers::detect_in_env();
+        if detected.is_empty() {
+            return report.ok("Polish", "off");
+        }
+        let found: Vec<_> = detected.iter().map(|d| d.provider.env).collect();
+        let found = found.join(", ");
+        return report.ok(
+            "Polish",
+            format!("off; {found} detected in this shell, `rwasr polish setup` can use it"),
+        );
+    }
+    let target = format!("on, `{}` at {}", polish.model, polish.base_url);
+    if polish::lacks_key(config) {
+        report.warn(
+            "Polish",
+            format!("{target}, but no API key was found"),
+            Some(polish::setup_step("choose a provider and store its key")),
+        );
+        return;
+    }
+    match secrets::resolve(&secrets::POLISH, config) {
+        Some((_, source)) => report.ok("Polish", format!("{target}, key from {source}")),
+        None => report.ok("Polish", format!("{target}, without a key")),
     }
 }
 
 fn apis(config: &Config, report: &mut Report) {
     let cloud = &config.asr.cloud;
     if config.asr.engine == EngineKind::Cloud {
-        let result = probe(&cloud.base_url, &secrets::CLOUD_ASR, cloud.api_key.as_ref());
-        record_probe("Cloud ASR API", &cloud.base_url, result, report);
+        let result = probe(&secrets::CLOUD_ASR, config);
+        record_probe(
+            "Cloud ASR API",
+            &cloud.base_url,
+            result,
+            store_cloud_key(),
+            report,
+        );
     } else {
         report.ok("Cloud ASR API", "not used by the current engine");
     }
     let polish = &config.polish;
     if polish.enabled {
-        let result = probe(&polish.base_url, &secrets::POLISH, polish.api_key.as_ref());
-        record_probe("Polish API", &polish.base_url, result, report);
+        let result = probe(&secrets::POLISH, config);
+        let fix = Some(polish::setup_step("check the provider, model and key"));
+        record_probe("Polish API", &polish.base_url, result, fix, report);
     } else {
         report.ok("Polish API", "polish is disabled");
     }
 }
 
-fn probe(base_url: &str, spec: &SecretSpec, configured: Option<&Secret>) -> Result<()> {
-    let key = secrets::resolve(spec, configured).map(|(key, _)| key);
+fn probe(spec: &SecretSpec, config: &Config) -> Result<()> {
+    let (base_url, _) = (spec.endpoint)(config);
+    let key = secrets::resolve(spec, config).map(|(key, _)| key);
     let api = Api::new(base_url, key, Duration::from_secs(10))?;
     http::send(api.get("/models"))
         .context("GET /models")
         .map(drop)
 }
 
-fn record_probe(name: &str, url: &str, result: Result<()>, report: &mut Report) {
+fn record_probe(
+    name: &str,
+    url: &str,
+    result: Result<()>,
+    fix: Option<NextStep>,
+    report: &mut Report,
+) {
     match result {
         Ok(()) => report.ok(name, format!("{url} answers and accepts the key")),
-        Err(e) => report.fail(name, format!("{url}: {e:#}")),
+        Err(e) => report.fail(name, format!("{url}: {e:#}"), fix),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_steps_repair_failures_first_and_repeat_nothing() {
+        let mut report = Report {
+            theme: Theme { enabled: false },
+            failures: Vec::new(),
+            warnings: Vec::new(),
+        };
+        report.warn("a", "", fix("rwasr permissions", "x"));
+        report.warn("b", "", None);
+        report.warn("c", "", fix("rwasr permissions", "x"));
+        report.warn("d", "", fix("rwasr sign", "x"));
+        report.fail("e", "", fix("rwasr model pull zh", "x"));
+        let commands: Vec<_> = report.next_steps().into_iter().map(|(c, _)| c).collect();
+        assert_eq!(
+            commands,
+            ["rwasr model pull zh", "rwasr permissions", "rwasr sign"]
+        );
     }
 }

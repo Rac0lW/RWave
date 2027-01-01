@@ -360,7 +360,7 @@ mod tests {
         let entries = sample();
         let listed = listing(&entries, false, None, colors);
         assert!(
-            listed.starts_with("\x1b[38;5;33m    1\x1b[0m  "),
+            listed.starts_with("\x1b[38;5;39m    1\x1b[0m  "),
             "{listed:?}"
         );
         for (colored, plain) in [

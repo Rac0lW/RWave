@@ -12,7 +12,7 @@ pub struct Api {
 impl Api {
     pub fn new(base_url: &str, key: Option<Secret>, timeout: Duration) -> Result<Self> {
         let base_url = base_url.trim_end_matches('/').to_owned();
-        if key.is_none() && base_url.starts_with("https://api.openai.com/") {
+        if key.is_none() && crate::providers::for_url(&base_url).is_some() {
             bail!("no API key found for {base_url}");
         }
         Ok(Self {

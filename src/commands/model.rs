@@ -1,3 +1,4 @@
+use super::{print_next, restart_step};
 use crate::asr;
 use crate::catalog::{Bundle, Model, PACKS, Pack, SUPPORT_FILES};
 use crate::cli::ModelCommand;
@@ -188,9 +189,12 @@ fn activate(model: Model) -> Result<()> {
     file.save(&path)?;
     let id = model.id();
     eprintln!("using `{id}`");
+    let mut next = Vec::new();
     if !model.installed(&paths::models_dir()) {
-        eprintln!("it is not installed yet: run `rwasr model pull {id}`");
+        next.push((format!("rwasr model pull {id}"), "download the model"));
     }
+    next.extend(restart_step());
+    print_next(&next);
     Ok(())
 }
 

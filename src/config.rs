@@ -761,7 +761,7 @@ mod tests {
             .config
             .to_highlighted_toml(Theme { enabled: true })
             .unwrap();
-        assert!(shown.contains("\x1b[38;5;39m\x1b[1mmode\x1b[0m = \x1b[38;5;33m\"hold\"\x1b[0m\n"));
+        assert!(shown.contains("\x1b[38;5;81m\x1b[1mmode\x1b[0m = \x1b[38;5;39m\"hold\"\x1b[0m\n"));
         assert!(
             shown.contains("\x1b[38;5;67m\x1b[2mkey = \"right_option\" # default\x1b[0m\n"),
             "{shown}"

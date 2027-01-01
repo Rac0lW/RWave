@@ -61,7 +61,9 @@ pub struct Polisher {
 
 impl Polisher {
     pub fn new(config: &PolishConfig) -> Self {
-        let key = secrets::resolve(&secrets::POLISH, config.api_key.as_ref()).map(|(key, _)| key);
+        let key =
+            secrets::resolve_for_url(&secrets::POLISH, &config.base_url, config.api_key.as_ref())
+                .map(|(key, _)| key);
         Self {
             api: Api::new(
                 &config.base_url,

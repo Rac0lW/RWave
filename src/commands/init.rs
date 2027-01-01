@@ -1,16 +1,15 @@
-use super::{confirm, model, permissions, sign};
+use super::{api_key, confirm, model, permissions, polish, print_next, select, sign};
 use crate::asr;
 use crate::audio::cue::{self, Cue, CueSpec};
 use crate::catalog::{self, Model, PACKS, Pack};
 use crate::codesign::IDENTITY;
 use crate::config::{ConfigFile, EngineKind};
-use crate::paths;
-use crate::secrets::{self, SecretSpec};
+use crate::secrets;
 use crate::service::Service;
-use crate::theme::{self, Theme};
+use crate::theme::{self, NextStep, Theme};
+use crate::{paths, providers};
 use anyhow::{Context, Result, bail};
-use dialoguer::{Input, Password, Select};
-use std::fmt::Display;
+use dialoguer::Input;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 
@@ -27,11 +26,11 @@ pub fn run() -> Result<()> {
         theme.focus("rwasr setup"),
         theme.secondary("nothing is saved before the last question")
     );
-    section(
-        theme.focus("1. Minimal required setup"),
-        theme.focus("REQUIRED"),
-        "engine, model and hotkey are all you need to start dictating",
-    );
+    for (i, (title, about, required)) in STEPS.into_iter().enumerate() {
+        let line = format!("{title:<28} {:<9} {about}", tag(required));
+        eprintln!("{}", theme.step(i, line));
+    }
+    header(0);
 
     let engines: Vec<_> = [
         (
@@ -58,12 +57,16 @@ pub fn run() -> Result<()> {
         .unwrap_or(0);
     let engine = engines[select("Speech recognition", &labels, current)?].0;
     file.set("asr.engine", engine.name())?;
+    let mut keychain = Vec::new();
     let model: Option<Model> = match engine {
         EngineKind::TinyAsr => Some(Model::Pack(choose_pack(&mut file)?)),
         EngineKind::SenseVoice => Some(Model::Bundle(&catalog::SENSEVOICE)),
         EngineKind::Qwen3Asr => Some(Model::Bundle(&catalog::QWEN3_ASR)),
         EngineKind::Cloud => {
-            ask_api(&mut file, "asr.cloud", &secrets::CLOUD_ASR)?;
+            let cloud = file.config.asr.cloud.clone();
+            polish::ask_endpoint(&mut file, "asr.cloud", &cloud.base_url, &cloud.model)?;
+            let change = api_key::ask(&mut file, &secrets::CLOUD_ASR, &cloud.base_url)?;
+            keychain.push((&secrets::CLOUD_ASR, change));
             None
         }
     };
@@ -75,6 +78,7 @@ pub fn run() -> Result<()> {
         }
     }
 
+    header(1);
     let keys = ["right_option", "left_option", "any_option"];
     let key = select(
         "Hotkey",
@@ -94,32 +98,41 @@ pub fn run() -> Result<()> {
     )?;
     file.set("hotkey.mode", modes[mode])?;
 
-    section(
-        theme.secondary("2. Optional enhancements"),
-        theme.secondary("optional"),
-        "press Enter to accept the defaults",
-    );
-    step("LLM polish");
-    let polish = confirm(
+    header(2);
+    let detected = providers::detect_in_env();
+    if !detected.is_empty() {
+        let found: Vec<_> = detected
+            .iter()
+            .map(|d| format!("{} ({})", d.provider.env, d.preview))
+            .collect();
+        let hint = format!("detected in this shell: {}", found.join(", "));
+        eprintln!("{}", theme.secondary(hint));
+    }
+    let enabled = confirm(
         "Clean up transcripts with an LLM?",
         file.config.polish.enabled,
     )?;
-    file.set("polish.enabled", &polish.to_string())?;
-    if polish {
-        ask_api(&mut file, "polish", &secrets::POLISH)?;
+    if enabled {
+        let change = polish::ask(&mut file, |current, total, title| {
+            let title = format!("{title} ({current}/{total})");
+            eprintln!("{}", theme.secondary(title));
+        })?;
+        keychain.push((&secrets::POLISH, change));
+    } else {
+        file.set("polish.enabled", "false")?;
     }
 
-    step("Cue sounds");
+    header(3);
     choose_cues(&mut file)?;
 
-    step("Login auto-start");
+    header(4);
     let service = Service::current();
     let autostart = confirm(
         "Run dictation in the background and start it at login?",
         service.autostart().ok().flatten().unwrap_or(true),
     )?;
 
-    step("Code signing & permissions");
+    header(5);
     let guided = confirm(
         "Sign rwasr with a local certificate and set up missing macOS permissions now?",
         true,
@@ -127,6 +140,14 @@ pub fn run() -> Result<()> {
 
     file.save(&path)?;
     eprintln!("\nsaved {}", path.display());
+    for (spec, change) in &keychain {
+        if let Err(e) = change.apply(spec) {
+            tracing::warn!(
+                "{e:#}; `rwasr config set --keychain {}` tries again",
+                spec.key
+            );
+        }
+    }
     if let Some(model) = to_pull {
         model::pull(model, false)?;
     }
@@ -146,7 +167,7 @@ pub fn run() -> Result<()> {
         tracing::warn!("login auto-start: {e:#}");
     }
 
-    let mut next = Vec::new();
+    let mut next: Vec<NextStep> = Vec::new();
     if let (Some(model), false) = (model, ready) {
         let command = format!("rwasr model pull {}", model.id());
         next.push((command, "download the model"));
@@ -163,21 +184,31 @@ pub fn run() -> Result<()> {
         ),
         (false, _) => ("rwasr listen".into(), "start dictation in this terminal"),
     });
-    eprintln!("\n{}", theme.focus("Next"));
-    for (command, about) in next {
-        eprintln!("  {:<34} {}", theme.focus(command), theme.secondary(about));
-    }
+    print_next(&next);
     Ok(())
 }
 
-fn section(title: impl Display, tag: impl Display, hint: &str) {
-    let theme = Theme::stderr();
-    eprintln!("\n{}", theme.muted("─".repeat(60)));
-    eprintln!("{title}  {tag}  {}", theme.secondary(hint));
+const STEPS: [(&str, &str, bool); 6] = [
+    ("Speech recognition", "engine and model", true),
+    ("Hotkey", "key and mode", true),
+    ("LLM polish", "provider, API key and style", false),
+    ("Cue sounds", "start, stop and cancel", false),
+    ("Login auto-start", "the background service", false),
+    (
+        "Code signing & permissions",
+        "macOS access that lasts",
+        false,
+    ),
+];
+
+fn tag(required: bool) -> &'static str {
+    if required { "required" } else { "optional" }
 }
 
-fn step(name: &str) {
-    eprintln!("\n{}", Theme::stderr().secondary(name));
+fn header(step: usize) {
+    let (title, _, required) = STEPS[step];
+    let line = Theme::stderr().step_header(step + 1, STEPS.len(), title, tag(required));
+    eprintln!("\n{line}");
 }
 
 /// An unfinished setup is only written, not started: launchd would keep restarting it.
@@ -265,50 +296,4 @@ fn choose_pack(file: &mut ConfigFile) -> Result<&'static Pack> {
     let pack = &PACKS[select("Language model", &labels, current)?];
     file.set("asr.tinyasr.model", pack.id)?;
     Ok(pack)
-}
-
-fn ask_api(file: &mut ConfigFile, section: &str, spec: &SecretSpec) -> Result<()> {
-    for field in ["base_url", "model"] {
-        let key = format!("{section}.{field}");
-        let current = file.config.get(&key)?;
-        let current = current
-            .as_ref()
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
-        let answer: String = Input::with_theme(&theme::prompts())
-            .with_prompt(&key)
-            .default(current.to_owned())
-            .interact_text()?;
-        file.set(&key, &answer)?;
-    }
-    let env = format!(
-        "Environment variable ({} or {})",
-        spec.env, spec.fallback_env
-    );
-    let options = [
-        "macOS Keychain",
-        "Config file (plain text)",
-        &*env,
-        "Leave as it is",
-    ];
-    let choice = select("Where to keep the API key", &options, 0)?;
-    if choice > 1 {
-        return Ok(());
-    }
-    let secret = Password::with_theme(&theme::prompts())
-        .with_prompt("API key")
-        .interact()?;
-    if choice == 0 {
-        secrets::keychain_set(spec.key, secret.trim())
-    } else {
-        file.set(spec.key, secret.trim())
-    }
-}
-
-fn select<T: Display>(prompt: &str, items: &[T], default: usize) -> Result<usize> {
-    Ok(Select::with_theme(&theme::prompts())
-        .with_prompt(prompt)
-        .items(items)
-        .default(default)
-        .interact()?)
 }

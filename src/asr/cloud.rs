@@ -22,7 +22,12 @@ struct Reply {
 
 impl CloudAsrEngine {
     pub fn new(config: &CloudConfig) -> Result<Self> {
-        let key = secrets::resolve(&secrets::CLOUD_ASR, config.api_key.as_ref()).map(|(k, _)| k);
+        let key = secrets::resolve_for_url(
+            &secrets::CLOUD_ASR,
+            &config.base_url,
+            config.api_key.as_ref(),
+        )
+        .map(|(key, _)| key);
         let timeout = Duration::from_secs(config.timeout_secs);
         let api = Api::new(&config.base_url, key, timeout).context(
             "cloud ASR (set RWASR_ASR_API_KEY or run `rwasr config set --keychain asr.cloud.api_key`)",

@@ -28,8 +28,7 @@ Other entry points:
 rwasr transcribe talk.m4a --json
 rwasr record --polish | pbcopy      # transcript on stdout, status on stderr
 rwasr model pull en-es-it-pt        # HF_ENDPOINT selects a mirror
-rwasr config set polish.enabled true
-rwasr config set --keychain polish.api_key
+rwasr polish setup                  # LLM cleanup: provider, API key, style
 ```
 
 ## Engines
@@ -89,6 +88,38 @@ cue_volume = 1.0        # 0.0 to 2.0
 ```
 
 Audio files can be WAV, AIFF, MP3, M4A, FLAC or OGG Vorbis. A file that is missing or unreadable is replaced by the default cue. Recording starts only after the start cue has ended, so a short sound such as `Pop` works best there. Silence at the end of a sound is skipped, and sounds are cut off after 3 seconds.
+
+## LLM polish
+
+```sh
+rwasr polish                        # settings, key in use, provider keys in this shell
+rwasr polish setup                  # [1/3] provider, [2/3] API key, [3/3] style
+rwasr polish off                    # or on
+```
+
+`setup` knows these services, and takes any other OpenAI-compatible API as a custom one:
+
+| Provider | Environment variable | Used only for |
+| --- | --- | --- |
+| DeepSeek | `DEEPSEEK_API_KEY` | `api.deepseek.com` |
+| OpenAI | `OPENAI_API_KEY` | `api.openai.com` |
+| Qwen / DashScope | `DASHSCOPE_API_KEY` | `dashscope.aliyuncs.com`, `dashscope-intl.aliyuncs.com` |
+| Moonshot / Kimi | `MOONSHOT_API_KEY` | `api.moonshot.cn`, `api.moonshot.ai` |
+| SiliconFlow | `SILICONFLOW_API_KEY` | `api.siliconflow.cn`, `api.siliconflow.com` |
+| OpenRouter | `OPENROUTER_API_KEY` | `openrouter.ai` |
+| Groq | `GROQ_API_KEY` | `api.groq.com` |
+| Google Gemini | `GEMINI_API_KEY` | `generativelanguage.googleapis.com` |
+
+Providers whose variable is set in the current shell are listed first, and `setup` offers to copy that key into the Keychain, where the background service can read it. rwasr reads only its own process environment, never shell profiles, `.env` files or credentials of other programs. It shows keys masked, and a detected key never turns polish on by itself.
+
+API keys, for polish and for cloud ASR, are looked up in this order:
+
+1. `RWASR_POLISH_API_KEY` or `RWASR_ASR_API_KEY`
+2. the macOS Keychain
+3. `config.toml`
+4. the provider's variable from the table, if `base_url` is an `https://` URL on one of its hosts
+
+A proxy, a local server or any other host never gets a key from step 4. Use one of the first three for those.
 
 ## Background service
 
@@ -168,7 +199,9 @@ The file is plain text that only your user can read. Turn it off with `rwasr con
 
 ## Colors
 
-On a terminal, shades of blue rank what is shown: bright for required steps, the active choice and the next command, medium for names and values you have changed, soft for hints, and dim for defaults. `rwasr config show` marks unchanged values with `# default`.
+On a terminal, shades of blue rank what is shown: ice blue for the active choice and what comes next, sky blue for names and values you have changed, a softer blue for hints, and dim slate for defaults. `rwasr config show` marks unchanged values with `# default`.
+
+Numbered lists fade in the order to follow: `▸ 1.` is the brightest and the one to do now, and each later step is a darker blue. The setup wizards number their steps the same way (`[2/6]`), and `rwasr doctor` ends with the commands that fix what it found, failures first.
 
 Piped output has no colors. `NO_COLOR=1` or `CLICOLOR=0` turns them off on a terminal too.
 
@@ -182,8 +215,6 @@ Piped output has no colors. `NO_COLOR=1` or `CLICOLOR=0` turns them off on a ter
 | `~/.local/state/rwasr` | Volume to restore after a crash, `listen` lock, control socket, service logs, which build asked for permissions |
 
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` are honored.
-
-API keys are looked up in this order: `RWASR_ASR_API_KEY` / `RWASR_POLISH_API_KEY`, then the macOS Keychain, then `config.toml`, and finally `OPENAI_API_KEY` as a fallback. Explicit `rwasr` credentials always take precedence over a global `OPENAI_API_KEY`.
 
 ## Limits
 

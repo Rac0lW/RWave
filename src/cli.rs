@@ -30,6 +30,11 @@ pub enum Command {
     /// List, try and choose the sounds for start, stop and cancel
     #[command(subcommand)]
     Cue(CueCommand),
+    /// Show, set up or switch the LLM cleanup of transcripts
+    Polish {
+        #[command(subcommand)]
+        command: Option<PolishCommand>,
+    },
     /// Transcribe an audio file (WAV, MP3, M4A, FLAC, OGG Vorbis)
     Transcribe(TranscribeArgs),
     /// Record once from the microphone and print the transcript
@@ -136,6 +141,18 @@ pub enum CueCommand {
         /// `default`, `none`, a macOS system sound such as `Pop`, or an audio file
         spec: String,
     },
+}
+
+#[derive(Subcommand)]
+pub enum PolishCommand {
+    /// Show the settings, the API key in use and provider keys in this shell (the default)
+    Status,
+    /// Choose provider, API key and style step by step, then turn polish on
+    Setup,
+    /// Turn polish on
+    On,
+    /// Turn polish off
+    Off,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]

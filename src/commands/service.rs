@@ -1,7 +1,8 @@
 use super::{permissions, sign, status};
 use crate::cli::{AutostartAction, ServiceCommand};
+use crate::config::{Config, EngineKind};
 use crate::ipc;
-use crate::secrets;
+use crate::secrets::{self, Source};
 use crate::service::{self, Definition, LABEL, Service};
 use crate::theme::Theme;
 use anyhow::{Context, Result, bail};
@@ -115,14 +116,10 @@ pub fn install(service: &Service, bin: PathBuf, start: bool, autostart: bool) ->
             "off, it starts with `rwasr service start`"
         }
     );
-    let keys = [&secrets::CLOUD_ASR, &secrets::POLISH];
-    let from_env = keys
-        .iter()
-        .flat_map(|spec| [spec.env, spec.fallback_env])
-        .any(|name| std::env::var_os(name).is_some());
-    if from_env {
+    // A broken config file is reported by the service itself.
+    for (key, env) in Config::load().map_or_else(|_| Vec::new(), |c| keys_from_env(&c)) {
         eprintln!(
-            "API keys in environment variables do not reach the service; store them with `rwasr config set --keychain`.\n"
+            "{env} does not reach the service; store the key with `rwasr config set --keychain {key}`"
         );
     }
     if !start {
@@ -135,6 +132,22 @@ pub fn install(service: &Service, bin: PathBuf, start: bool, autostart: bool) ->
     warn_about_foreground(service)?;
     eprintln!("starting {LABEL}");
     permissions::start_and_guide(service)
+}
+
+/// The APIs in use whose key comes from a variable of this shell: config key and variable name.
+fn keys_from_env(config: &Config) -> Vec<(&'static str, &'static str)> {
+    let cloud = config.asr.engine == EngineKind::Cloud;
+    [
+        (cloud, &secrets::CLOUD_ASR),
+        (config.polish.enabled, &secrets::POLISH),
+    ]
+    .into_iter()
+    .filter(|(in_use, _)| *in_use)
+    .filter_map(|(_, spec)| match secrets::resolve(spec, config)? {
+        (_, Source::Env(name)) => Some((spec.key, name)),
+        _ => None,
+    })
+    .collect()
 }
 
 fn require_executable(bin: &Path) -> Result<()> {

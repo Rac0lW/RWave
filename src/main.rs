@@ -16,6 +16,7 @@ mod pipeline;
 mod platform;
 mod polish;
 mod prompts;
+mod providers;
 mod recorder;
 mod secrets;
 mod service;

@@ -1,3 +1,4 @@
+use super::{print_next, restart_step};
 use crate::audio::cue::{self, Cue, CueSpec, MAX_LENGTH};
 use crate::cli::CueCommand;
 use crate::config::{AudioConfig, Config, ConfigFile};
@@ -131,10 +132,7 @@ fn set(cue: Cue, text: &str) -> Result<()> {
     if !file.config.audio.cue_sounds {
         eprintln!("{}", theme.warn(CUES_OFF));
     }
-    eprintln!(
-        "{}",
-        theme.secondary("a running service needs `rwasr service restart`")
-    );
+    print_next(restart_step().as_slice());
     Ok(())
 }
 

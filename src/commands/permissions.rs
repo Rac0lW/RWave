@@ -4,6 +4,7 @@ use crate::config::Config;
 use crate::platform::macos::permissions::{self, Permission};
 use crate::prompts::{Holder, Report, ReportFile};
 use crate::service::Service;
+use crate::theme::Theme;
 use anyhow::{Context, Result};
 use std::io::IsTerminal;
 use std::path::Path;
@@ -129,26 +130,38 @@ fn guide(wanted: &[Permission], service: Option<&Path>) -> Result<()> {
         Some(bin) => {
             eprintln!(
                 "\nmacOS gives the service its own permissions. Allow\n  {}\nIf a list lacks it, drag it there from the Finder window.",
-                bin.display()
+                Theme::stderr().primary(bin.display())
             );
             warn_on_error(permissions::reveal_in_finder(bin));
         }
         None => eprintln!("\nAllow your terminal app in System Settings:"),
     }
-    let interactive = std::io::stdin().is_terminal();
+    let theme = Theme::stderr();
+    let pane = |p: &Permission| format!("Privacy & Security > {}", p.name());
     for (i, permission) in wanted.iter().enumerate() {
-        eprintln!(
-            "  Privacy & Security > {} (for {})",
-            permission.name(),
-            permission.purpose()
-        );
-        if i == 0 || interactive {
-            warn_on_error(permission.open_settings());
+        let purpose = format!("for {}", permission.purpose());
+        eprintln!("{}", theme.step_item(i, &pane(permission), &purpose));
+    }
+    if !std::io::stdin().is_terminal() {
+        if let Some(first) = wanted.first() {
+            warn_on_error(first.open_settings());
         }
-        if interactive && i + 1 < wanted.len() {
-            eprint!("  press Enter for the next one ");
+        return Ok(());
+    }
+    let total = wanted.len();
+    for (i, permission) in wanted.iter().enumerate() {
+        let current = i + 1;
+        if i > 0 {
+            eprint!(
+                "{} {} ",
+                theme.primary(format!("Press Enter for step {current}/{total}")),
+                theme.muted('›')
+            );
             std::io::stdin().read_line(&mut String::new())?;
         }
+        let header = theme.step_header(current, total, &pane(permission), "opening now");
+        eprintln!("\n{header}");
+        warn_on_error(permission.open_settings());
     }
     Ok(())
 }
